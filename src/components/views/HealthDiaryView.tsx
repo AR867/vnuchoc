@@ -14,6 +14,7 @@ import {
   TrendingUp,
 } from 'lucide-react';
 import { useSettings } from '../../context/SettingsContext';
+import { HealthDiaryCloudBackup } from '../HealthDiaryCloudBackup';
 import {
   BloodPressureEntry,
   MedicationReminder,
@@ -250,6 +251,16 @@ export const HealthDiaryView: React.FC<HealthDiaryViewProps> = ({ onAskVinni }) 
           Распечатать для врача
         </button>
       </div>
+
+      {/* Opt-in copy of the diary in the account (default: device only) */}
+      <HealthDiaryCloudBackup
+        entries={entries}
+        medications={medications}
+        onRestore={(bp, meds) => {
+          setEntries(bp);
+          setMedications(meds);
+        }}
+      />
 
       {/* Header Banner */}
       <section className="bg-white dark:bg-slate-800 rounded-3xl p-6 sm:p-8 border border-slate-200 dark:border-slate-700 shadow-sm">
