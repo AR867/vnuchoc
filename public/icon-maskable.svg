@@ -1,0 +1,54 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <linearGradient id="bgGradMask" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0284C7" />
+      <stop offset="50%" stop-color="#0D9488" />
+      <stop offset="100%" stop-color="#0F766E" />
+    </linearGradient>
+    <linearGradient id="bodyGradMask" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#FFFFFF" />
+      <stop offset="100%" stop-color="#E2E8F0" />
+    </linearGradient>
+    <filter id="shadowMask" x="-10%" y="-10%" width="120%" height="120%">
+      <feDropShadow dx="0" dy="10" stdDeviation="12" flood-color="#0F172A" flood-opacity="0.25" />
+    </filter>
+  </defs>
+
+  <!-- Full bleed background covering the entire square for Android maskable launchers -->
+  <rect width="512" height="512" fill="url(#bgGradMask)" />
+
+  <!-- Content scaled and centered within the 80% safe zone (center 410px) -->
+  <g transform="translate(51, 51) scale(0.8)" filter="url(#shadowMask)">
+    <!-- Ears -->
+    <rect x="74" y="210" width="36" height="74" rx="18" fill="#0F172A" />
+    <rect x="82" y="222" width="20" height="50" rx="10" fill="#22D3EE" />
+
+    <rect x="402" y="210" width="36" height="74" rx="18" fill="#0F172A" />
+    <rect x="410" y="222" width="20" height="50" rx="10" fill="#22D3EE" />
+
+    <!-- Head Body -->
+    <rect x="96" y="110" width="320" height="274" rx="72" fill="url(#bodyGradMask)" stroke="#CBD5E1" stroke-width="6" />
+
+    <!-- Antenna -->
+    <path d="M256 110 V66" stroke="#0F172A" stroke-width="12" stroke-linecap="round" />
+    <circle cx="256" cy="54" r="22" fill="#22D3EE" stroke="#0F172A" stroke-width="8" />
+
+    <!-- Screen Visor -->
+    <rect x="136" y="156" width="240" height="152" rx="46" fill="#0B132B" stroke="#1E293B" stroke-width="5" />
+
+    <!-- Smiling Eyes -->
+    <path d="M168 226 Q200 178 232 226" stroke="#22D3EE" stroke-width="16" stroke-linecap="round" fill="none" />
+    <path d="M280 226 Q312 178 344 226" stroke="#22D3EE" stroke-width="16" stroke-linecap="round" fill="none" />
+
+    <!-- Cheerful Smile -->
+    <path d="M228 266 Q256 292 284 266" stroke="#38BDF8" stroke-width="10" stroke-linecap="round" fill="none" />
+
+    <!-- Warm Cheek Glow -->
+    <circle cx="164" cy="256" r="14" fill="#F43F5E" opacity="0.35" />
+    <circle cx="348" cy="256" r="14" fill="#F43F5E" opacity="0.35" />
+
+    <!-- Heart Badge -->
+    <circle cx="256" cy="354" r="18" fill="#0284C7" />
+    <path d="M256 360 C256 360 246 352 246 347 C246 344 249 342 252 342 C254 342 255.5 343.5 256 344.5 C256.5 343.5 258 342 260 342 C263 342 266 344 266 347 C266 352 256 360 256 360 Z" fill="#FFFFFF" />
+  </g>
+</svg>

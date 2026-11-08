@@ -1,0 +1,64 @@
+{
+  "packageId": "ru.vnuchok.app",
+  "host": "ais-pre-tmv7cypbra7w6wimva5jjm-4231804259.europe-west1.run.app",
+  "name": "Внучок — цифровой сервис для старших",
+  "launcherName": "Внучок",
+  "display": "standalone",
+  "themeColor": "#0D9488",
+  "themeColorDark": "#0F172A",
+  "navigationColor": "#FFFFFF",
+  "navigationColorDark": "#0F172A",
+  "navigationDividerColor": "#E2E8F0",
+  "navigationDividerColorDark": "#1E293B",
+  "backgroundColor": "#F8FAFC",
+  "enableNotifications": false,
+  "startUrl": "/",
+  "iconUrl": "https://ais-pre-tmv7cypbra7w6wimva5jjm-4231804259.europe-west1.run.app/pwa-512x512.png",
+  "maskableIconUrl": "https://ais-pre-tmv7cypbra7w6wimva5jjm-4231804259.europe-west1.run.app/pwa-maskable-512x512.png",
+  "splashScreenFadeOutDuration": 300,
+  "signingKey": {
+    "path": "./android.keystore",
+    "alias": "vnuchok-key"
+  },
+  "appVersionName": "1.0.0",
+  "appVersionCode": 1,
+  "shortcuts": [
+    {
+      "name": "Спросить Винни",
+      "shortName": "Винни",
+      "url": "/?view=chat",
+      "chosenIconUrl": "https://ais-pre-tmv7cypbra7w6wimva5jjm-4231804259.europe-west1.run.app/pwa-192x192.png"
+    },
+    {
+      "name": "Инструкции",
+      "shortName": "Инструкции",
+      "url": "/?view=instructions",
+      "chosenIconUrl": "https://ais-pre-tmv7cypbra7w6wimva5jjm-4231804259.europe-west1.run.app/pwa-192x192.png"
+    },
+    {
+      "name": "Дневник здоровья",
+      "shortName": "Здоровье",
+      "url": "/?view=health",
+      "chosenIconUrl": "https://ais-pre-tmv7cypbra7w6wimva5jjm-4231804259.europe-west1.run.app/pwa-192x192.png"
+    },
+    {
+      "name": "Защита от обмана",
+      "shortName": "Защита",
+      "url": "/?view=scam",
+      "chosenIconUrl": "https://ais-pre-tmv7cypbra7w6wimva5jjm-4231804259.europe-west1.run.app/pwa-192x192.png"
+    }
+  ],
+  "generatorApp": "bubblewrap-cli",
+  "webManifestUrl": "https://ais-pre-tmv7cypbra7w6wimva5jjm-4231804259.europe-west1.run.app/manifest.webmanifest",
+  "fallbackType": "customtabs",
+  "features": {},
+  "alphaDependencies": {
+    "enabled": false
+  },
+  "enableSiteSettingsShortcut": true,
+  "isChromeOSOnly": false,
+  "isMetaQuest": false,
+  "fullScopeUrl": "https://ais-pre-tmv7cypbra7w6wimva5jjm-4231804259.europe-west1.run.app/",
+  "minSdkVersion": 21,
+  "orientation": "portrait"
+}

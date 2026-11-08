@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <title>Внучок — цифровой сервис для старших</title>
+    <meta name="description" content="Полноценный цифровой сервис для людей старшего поколения и их близких: ИИ-помощник Винни, защита от мошенников, пошаговые инструкции, проверенные новости и полезные телефоны." />
+    <meta property="og:title" content="Внучок — цифровой сервис для старших" />
+    <meta property="og:description" content="Полноценный цифровой сервис для людей старшего поколения и их близких: ИИ-помощник Винни, защита от мошенников, пошаговые инструкции, проверенные новости и полезные телефоны." />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Внучок" />
+    <meta property="og:locale" content="ru_RU" />
+    <meta property="og:image" content="/play-store-feature-1024x500.png" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="Внучок — цифровой сервис для старших" />
+    <meta name="twitter:description" content="Полноценный цифровой сервис для людей старшего поколения и их близких: ИИ-помощник Винни, защита от мошенников, пошаговые инструкции, проверенные новости и полезные телефоны." />
+    <meta name="twitter:image" content="/play-store-feature-1024x500.png" />
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "WebApplication",
+        "name": "Внучок — цифровой сервис для старших",
+        "alternateName": "Внучок",
+        "inLanguage": "ru-RU",
+        "applicationCategory": "EducationalApplication",
+        "operatingSystem": "All",
+        "description": "Полноценный цифровой помощник для людей старшего поколения в России: ИИ-помощник Винни с разбором скриншотов, защита от телефонного и интернет-обмана, пошаговые инструкции по Госуслугам и банкам, справочник пенсий и льгот.",
+        "offers": {
+          "@type": "Offer",
+          "price": "0",
+          "priceCurrency": "RUB"
+        }
+      }
+    </script>
+
+    <!-- PWA & Mobile Installability -->
+    <meta name="theme-color" content="#0D9488" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <meta name="apple-mobile-web-app-title" content="Внучок" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="icon" type="image/svg+xml" href="/icon.svg" />
+    <link rel="icon" type="image/png" sizes="192x192" href="/pwa-192x192.png" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&family=Caveat:wght@600&display=swap" rel="stylesheet">
+    <script>
+      (function() {
+        try {
+          if ('serviceWorker' in navigator) {
+            navigator.serviceWorker.getRegistrations().then(function(regs) {
+              for (var i = 0; i < regs.length; i++) {
+                regs[i].unregister();
+              }
+            }).catch(function() {});
+          }
+          if ('caches' in window) {
+            caches.keys().then(function(keys) {
+              for (var j = 0; j < keys.length; j++) {
+                caches.delete(keys[j]);
+              }
+            }).catch(function() {});
+          }
+        } catch (e) {}
+
+        try {
+          var arrayKeys = [
+            'vnuchok_reminders_v1',
+            'vnuchok_notifications_v1',
+            'vnuchok_read_instructions_v1',
+            'vnuchok_academy_completed_v1',
+            'vnuchok_academy_completed_v2',
+            'vnuchok_guest_favorites',
+            'vnuchok_guest_conversations_v1',
+            'vnuchok_local_family_links_v1'
+          ];
+          for (var k = 0; k < arrayKeys.length; k++) {
+            var key = arrayKeys[k];
+            var val = localStorage.getItem(key);
+            if (val) {
+              try {
+                var parsed = JSON.parse(val);
+                if (!Array.isArray(parsed)) {
+                  localStorage.removeItem(key);
+                }
+              } catch (err) {
+                localStorage.removeItem(key);
+              }
+            }
+          }
+
+          var raw = localStorage.getItem('vnuchok_app_settings_v2');
+          if (raw) {
+            var s = JSON.parse(raw);
+            if (!s || typeof s !== 'object' || Array.isArray(s)) {
+              localStorage.removeItem('vnuchok_app_settings_v2');
+            } else {
+              var isDark = s.theme === 'dark' || (s.theme === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches);
+              if (isDark) {
+                document.documentElement.classList.add('dark');
+                document.documentElement.setAttribute('data-theme', 'dark');
+              }
+              if (s.fontSize) document.documentElement.setAttribute('data-fontsize', s.fontSize);
+              if (s.contrast) document.documentElement.setAttribute('data-contrast', 'high');
+              if (s.reduceMotion) document.documentElement.setAttribute('data-anim', 'off');
+            }
+          }
+        } catch(e) {}
+      })();
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>
