@@ -9,8 +9,19 @@ interface AuthContextValue {
     username: string,
     password: string,
     remember: boolean
-  ) => Promise<{ success: boolean; twoFactorRequired?: boolean; tempToken?: string; error?: string }>;
-  verifyLogin2FA: (tempToken: string, code: string) => Promise<{ success: boolean; error?: string }>;
+  ) => Promise<{
+    success: boolean;
+    twoFactorRequired?: boolean;
+    tempToken?: string;
+    error?: string;
+    canRestore?: boolean;
+  }>;
+  verifyLogin2FA: (
+    tempToken: string,
+    code: string
+  ) => Promise<{ success: boolean; error?: string; newBackupCodes?: string[]; backupCodesRemaining?: number }>;
+  /** Completes a 2FA sign-in that was paused to show newly issued backup codes. */
+  finishPendingLogin: () => void;
   setup2FA: () => Promise<{
     secret: string;
     otpauthUrl: string;
@@ -18,13 +29,20 @@ interface AuthContextValue {
     backupCodes: string[];
   } | null>;
   enable2FA: (code: string) => Promise<{ success: boolean; backupCodes?: string[]; error?: string }>;
-  disable2FA: () => Promise<{ success: boolean; error?: string }>;
+  disable2FA: (password: string, code: string) => Promise<{ success: boolean; error?: string }>;
+  regenerateBackupCodes: (
+    password: string,
+    code: string
+  ) => Promise<{ success: boolean; backupCodes?: string[]; error?: string }>;
   get2FAInfo: () => Promise<{
     twoFactorEnabled: boolean;
     backupCodes: string[];
+    backupCodesRemaining?: number;
     currentCode: string | null;
   } | null>;
   register: (username: string, password: string) => Promise<{ success: boolean; error?: string }>;
+  /** Re-creates, under the same free name, an account this device remembers but the server lost. */
+  restoreAccount: (username: string, password: string) => Promise<{ success: boolean; error?: string }>;
   logout: () => Promise<void>;
   toggleFavorite: (instructionId: string) => Promise<void>;
   isFavorite: (instructionId: string) => boolean;
@@ -106,16 +124,35 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setUser(res.user);
       return { success: true };
     }
-    return { success: false, error: res.error };
+    return { success: false, error: res.error, canRestore: res.canRestore };
   };
+
+  // When new backup codes are issued during sign-in, the user is applied only after
+  // the person has seen and confirmed them (otherwise the auth screen would close first).
+  const [pendingLoginUser, setPendingLoginUser] = useState<User | null>(null);
 
   const verifyLogin2FA = async (tempToken: string, code: string) => {
     const res = await api.verifyLogin2FA(tempToken, code);
     if (res.user) {
-      setUser(res.user);
-      return { success: true };
+      if (res.newBackupCodes && res.newBackupCodes.length > 0) {
+        setPendingLoginUser(res.user);
+      } else {
+        setUser(res.user);
+      }
+      return {
+        success: true,
+        newBackupCodes: res.newBackupCodes,
+        backupCodesRemaining: res.backupCodesRemaining,
+      };
     }
     return { success: false, error: res.error };
+  };
+
+  const finishPendingLogin = () => {
+    if (pendingLoginUser) {
+      setUser(pendingLoginUser);
+      setPendingLoginUser(null);
+    }
   };
 
   const setup2FA = async () => {
@@ -131,11 +168,19 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return { success: false, error: res.error };
   };
 
-  const disable2FA = async () => {
-    const res = await api.disable2FA();
+  const disable2FA = async (password: string, code: string) => {
+    const res = await api.disable2FA(password, code);
     if (res.user) {
       setUser(res.user);
       return { success: true };
+    }
+    return { success: false, error: res.error };
+  };
+
+  const regenerateBackupCodes = async (password: string, code: string) => {
+    const res = await api.regenerateBackupCodes(password, code, user?.username);
+    if (res.backupCodes) {
+      return { success: true, backupCodes: res.backupCodes };
     }
     return { success: false, error: res.error };
   };
@@ -146,6 +191,15 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const register = async (username: string, password: string) => {
     const res = await api.register(username, password);
+    if (res.user) {
+      setUser(res.user);
+      return { success: true };
+    }
+    return { success: false, error: res.error };
+  };
+
+  const restoreAccount = async (username: string, password: string) => {
+    const res = await api.register(username, password, true);
     if (res.user) {
       setUser(res.user);
       return { success: true };
@@ -183,7 +237,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   const deleteAccount = async () => {
-    const ok = await api.deleteAccount();
+    const ok = await api.deleteAccount(user?.username);
     if (ok) {
       setUser(null);
     }
@@ -199,11 +253,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         loading,
         login,
         verifyLogin2FA,
+        finishPendingLogin,
         setup2FA,
         enable2FA,
         disable2FA,
+        regenerateBackupCodes,
         get2FAInfo,
         register,
+        restoreAccount,
         logout,
         toggleFavorite,
         isFavorite,
