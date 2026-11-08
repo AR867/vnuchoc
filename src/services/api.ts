@@ -29,7 +29,12 @@ export interface NewsResponse {
 
 const API_BASE = '';
 const TOKEN_STORAGE_KEY = 'vnuchok_auth_token';
+// Legacy (pre-1.1) device records with salt + password hash. They are NO LONGER sent to the
+// server for sign-in; they only tell this device that the person used the name here before,
+// so the UI can offer "restore account". Each record is removed once a sealed token replaces it.
 const LOCAL_VAULT_STORAGE_KEY = 'vnuchok_local_accounts_v1';
+// Opaque recovery tokens sealed by the server (the browser cannot read or change them).
+const RECOVERY_TOKENS_STORAGE_KEY = 'vnuchok_account_recovery_v2';
 
 interface LocalVaultAccountEntry {
   id: string;
@@ -51,17 +56,63 @@ function getLocalVaultEntry(username: string): LocalVaultAccountEntry | null {
   }
 }
 
-function saveLocalVaultEntry(entry?: LocalVaultAccountEntry | null) {
-  if (!entry || !entry.username || !entry.salt || !entry.passwordHash) return;
+function removeLocalVaultEntry(username: string) {
   try {
     const raw = localStorage.getItem(LOCAL_VAULT_STORAGE_KEY);
-    const map: Record<string, LocalVaultAccountEntry> = raw ? JSON.parse(raw) : {};
-    const key = normalizeUsernameLookup(entry.username);
-    if (key) {
-      map[key] = entry;
-      localStorage.setItem(LOCAL_VAULT_STORAGE_KEY, JSON.stringify(map));
+    if (!raw) return;
+    const map = JSON.parse(raw) as Record<string, LocalVaultAccountEntry>;
+    const key = normalizeUsernameLookup(username);
+    if (key && map[key]) {
+      delete map[key];
+      if (Object.keys(map).length === 0) localStorage.removeItem(LOCAL_VAULT_STORAGE_KEY);
+      else localStorage.setItem(LOCAL_VAULT_STORAGE_KEY, JSON.stringify(map));
     }
   } catch {}
+}
+
+function readRecoveryTokens(): Record<string, string> {
+  try {
+    const raw = localStorage.getItem(RECOVERY_TOKENS_STORAGE_KEY);
+    const parsed = raw ? JSON.parse(raw) : {};
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function getRecoveryToken(username: string): string | null {
+  const key = normalizeUsernameLookup(username);
+  const token = key ? readRecoveryTokens()[key] : null;
+  return typeof token === 'string' && token.startsWith('vr1.') ? token : null;
+}
+
+/** Stores a fresh sealed token; the legacy hash record for this name is then no longer needed. */
+function saveRecoveryToken(username: string | undefined, token: unknown) {
+  if (!username || typeof token !== 'string' || !token.startsWith('vr1.')) return;
+  try {
+    const key = normalizeUsernameLookup(username);
+    if (!key) return;
+    const map = readRecoveryTokens();
+    map[key] = token;
+    localStorage.setItem(RECOVERY_TOKENS_STORAGE_KEY, JSON.stringify(map));
+    removeLocalVaultEntry(username);
+  } catch {}
+}
+
+function removeRecoveryToken(username: string) {
+  try {
+    const key = normalizeUsernameLookup(username);
+    const map = readRecoveryTokens();
+    if (key && map[key]) {
+      delete map[key];
+      localStorage.setItem(RECOVERY_TOKENS_STORAGE_KEY, JSON.stringify(map));
+    }
+  } catch {}
+}
+
+/** True when this device remembers the name (legacy record or sealed token). */
+function deviceRemembersAccount(username: string): boolean {
+  return Boolean(getLocalVaultEntry(username) || getRecoveryToken(username));
 }
 
 function getStoredToken(): string | null {
@@ -166,9 +217,7 @@ export const api = {
       });
       if (!res.ok) return null;
       const data = await res.json();
-      if (data.vaultSnapshot) {
-        saveLocalVaultEntry(data.vaultSnapshot);
-      }
+      saveRecoveryToken(data.user?.username, data.recoveryToken);
       return data.user || null;
     } catch (err) {
       return null;
@@ -179,9 +228,16 @@ export const api = {
     username: string,
     password: string,
     remember: boolean
-  ): Promise<{ user?: User; twoFactorRequired?: boolean; tempToken?: string; error?: string }> {
+  ): Promise<{
+    user?: User;
+    twoFactorRequired?: boolean;
+    tempToken?: string;
+    error?: string;
+    canRestore?: boolean;
+  }> {
     try {
-      const clientVaultEntry = getLocalVaultEntry(username);
+      // Only the server-sealed token is sent. The legacy hash record never leaves the device.
+      const recoveryToken = getRecoveryToken(username);
       const res = await fetch(`${API_BASE}/api/auth/login`, {
         method: 'POST',
         headers: getHeaders(true),
@@ -189,28 +245,34 @@ export const api = {
           username: username.trim(),
           password,
           remember,
-          clientVaultEntry: clientVaultEntry || undefined,
-          allowSeamlessRecovery: !clientVaultEntry,
+          recoveryToken: recoveryToken || undefined,
         }),
       });
       const data = await res.json();
-      if (!res.ok) return { error: data.error || 'login_failed' };
+      if (!res.ok) {
+        const error = data.error || 'login_failed';
+        return {
+          error,
+          canRestore: error === 'user_not_found' && deviceRemembersAccount(username),
+        };
+      }
       if (data.twoFactorRequired && data.tempToken) {
         return { twoFactorRequired: true, tempToken: data.tempToken };
       }
       if (data.token) {
         setStoredToken(data.token);
       }
-      if (data.vaultSnapshot) {
-        saveLocalVaultEntry(data.vaultSnapshot);
-      }
+      saveRecoveryToken(data.user?.username, data.recoveryToken);
       return { user: data.user };
     } catch (err) {
       return { error: 'network' };
     }
   },
 
-  async verifyLogin2FA(tempToken: string, code: string): Promise<{ user?: User; error?: string }> {
+  async verifyLogin2FA(
+    tempToken: string,
+    code: string
+  ): Promise<{ user?: User; error?: string; newBackupCodes?: string[]; backupCodesRemaining?: number }> {
     try {
       const res = await fetch(`${API_BASE}/api/auth/2fa/verify-login`, {
         method: 'POST',
@@ -222,7 +284,13 @@ export const api = {
       if (data.token) {
         setStoredToken(data.token);
       }
-      return { user: data.user };
+      saveRecoveryToken(data.user?.username, data.recoveryToken);
+      return {
+        user: data.user,
+        newBackupCodes: Array.isArray(data.newBackupCodes) ? data.newBackupCodes : undefined,
+        backupCodesRemaining:
+          typeof data.backupCodesRemaining === 'number' ? data.backupCodesRemaining : undefined,
+      };
     } catch {
       return { error: 'network' };
     }
@@ -255,21 +323,46 @@ export const api = {
       });
       const data = await res.json();
       if (!res.ok) return { error: data.error || 'invalid_2fa_code' };
+      saveRecoveryToken(data.user?.username, data.recoveryToken);
       return { user: data.user, backupCodes: data.backupCodes };
     } catch {
       return { error: 'network' };
     }
   },
 
-  async disable2FA(): Promise<{ user?: User; error?: string }> {
+  /** Requires the password and a code from the authenticator app (or an unused backup code). */
+  async disable2FA(password: string, code: string): Promise<{ user?: User; error?: string }> {
     try {
       const res = await fetch(`${API_BASE}/api/auth/2fa/disable`, {
         method: 'POST',
-        headers: getHeaders(false),
+        headers: getHeaders(true),
+        body: JSON.stringify({ password, code }),
       });
       const data = await res.json();
       if (!res.ok) return { error: data.error || 'disable_failed' };
+      saveRecoveryToken(data.user?.username, data.recoveryToken);
       return { user: data.user };
+    } catch {
+      return { error: 'network' };
+    }
+  },
+
+  /** Issues a fresh set of backup codes. Requires the password and a valid code. */
+  async regenerateBackupCodes(
+    password: string,
+    code: string,
+    username?: string
+  ): Promise<{ backupCodes?: string[]; error?: string }> {
+    try {
+      const res = await fetch(`${API_BASE}/api/auth/2fa/backup-codes`, {
+        method: 'POST',
+        headers: getHeaders(true),
+        body: JSON.stringify({ password, code }),
+      });
+      const data = await res.json();
+      if (!res.ok) return { error: data.error || 'failed' };
+      saveRecoveryToken(username, data.recoveryToken);
+      return { backupCodes: Array.isArray(data.backupCodes) ? data.backupCodes : [] };
     } catch {
       return { error: 'network' };
     }
@@ -278,6 +371,7 @@ export const api = {
   async get2FAInfo(): Promise<{
     twoFactorEnabled: boolean;
     backupCodes: string[];
+    backupCodesRemaining?: number;
     currentCode: string | null;
   } | null> {
     try {
@@ -291,16 +385,24 @@ export const api = {
     }
   },
 
-  async register(username: string, password: string): Promise<{ user?: User; error?: string }> {
+  /**
+   * Registration. With restore=true the person re-creates an account that this device
+   * remembers but the server no longer has: it is a normal registration of a FREE name
+   * (new account, password checked and stored by the server), only marked for statistics.
+   */
+  async register(
+    username: string,
+    password: string,
+    restore = false
+  ): Promise<{ user?: User; error?: string }> {
     try {
-      const clientVaultEntry = getLocalVaultEntry(username);
       const res = await fetch(`${API_BASE}/api/auth/register`, {
         method: 'POST',
         headers: getHeaders(true),
         body: JSON.stringify({
           username: username.trim(),
           password,
-          clientVaultEntry: clientVaultEntry || undefined,
+          restoreReason: restore ? 'legacy_device_record' : undefined,
         }),
       });
       const data = await res.json();
@@ -308,9 +410,7 @@ export const api = {
       if (data.token) {
         setStoredToken(data.token);
       }
-      if (data.vaultSnapshot) {
-        saveLocalVaultEntry(data.vaultSnapshot);
-      }
+      saveRecoveryToken(data.user?.username, data.recoveryToken);
       return { user: data.user };
     } catch (err) {
       return { error: 'network' };
@@ -341,7 +441,7 @@ export const api = {
     }
   },
 
-  async deleteAccount(): Promise<boolean> {
+  async deleteAccount(username?: string): Promise<boolean> {
     try {
       const res = await fetch(`${API_BASE}/api/auth/account`, {
         method: 'DELETE',
@@ -349,6 +449,11 @@ export const api = {
       });
       if (res.ok) {
         setStoredToken(null);
+        // The deleted account must not be offered for restore on this device.
+        if (username) {
+          removeRecoveryToken(username);
+          removeLocalVaultEntry(username);
+        }
       }
       return res.ok;
     } catch (e) {
@@ -685,14 +790,20 @@ export const api = {
     }
   },
 
-  async createFamilyVideoRoom(title: string, hostName?: string): Promise<{ room?: any; error?: string }> {
+  async createFamilyVideoRoom(
+    title: string,
+    hostName?: string
+  ): Promise<{ room?: any; error?: string; message?: string }> {
     try {
       const res = await fetch(`${API_BASE}/api/family/video-rooms`, {
         method: 'POST',
         headers: getHeaders(true),
         body: JSON.stringify({ title, hostName }),
       });
-      if (!res.ok) return { error: 'failed' };
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        return { error: data.error || 'failed', message: data.message };
+      }
       const data = await res.json();
       return { room: data.room };
     } catch {

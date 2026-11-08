@@ -23,7 +23,7 @@
    GEMINI_API_KEY="ВАШ_КЛЮЧ_GEMINI_API"
    PRIMARY_DOMAIN="moj-vnuchok.ru"
    APP_URL="https://moj-vnuchok.ru"
-   SESSION_SECRET="замените-на-случайную-строку-длиной-32-символа"
+   SESSION_SECRET="<результат команды: openssl rand -hex 32>"
    NODE_ENV="production"
    PORT=3000
    ```

@@ -30,6 +30,17 @@ import {
 } from './src/utils/vnuchok10.ts';
 import { validateUsername, validatePassword, normalizeUsernameLookup } from './src/utils/authValidator.ts';
 import { sanitizeText } from './src/utils/sanitizer.ts';
+import {
+  evaluateSecret,
+  constantTimeEqual,
+  parseAdminAllowlist,
+  sha256Hex,
+  SESSION_SECRET_MIN_LENGTH,
+  ADMIN_CODE_MIN_LENGTH,
+} from './server/securityConfig.ts';
+import { deriveRecoveryKey, sealRecoveryToken, openRecoveryToken } from './server/accountRecovery.ts';
+import { RateLimiter } from './server/rateLimiter.ts';
+import { checkSecondFactor, replenishIfLow, BACKUP_CODES_PER_SET } from './server/twoFactorPolicy.ts';
 
 dotenv.config();
 
@@ -37,7 +48,10 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const PORT = parseInt(process.env.PORT || '3000', 10);
-const DATA_DIR = path.join(__dirname, 'data');
+// VNUCHOK_DATA_DIR allows pointing the server at a persistent volume (and isolated test data).
+const DATA_DIR = process.env.VNUCHOK_DATA_DIR
+  ? path.resolve(process.env.VNUCHOK_DATA_DIR)
+  : path.join(__dirname, 'data');
 const BACKUP_DIR = path.join(DATA_DIR, 'backups');
 const USERS_FILE = path.join(DATA_DIR, 'users.json');
 const CONVERSATIONS_FILE = path.join(DATA_DIR, 'conversations.json');
@@ -45,8 +59,30 @@ const SESSIONS_FILE = path.join(DATA_DIR, 'sessions.json');
 const FAMILY_FILE = path.join(DATA_DIR, 'family.json');
 const SUGGESTIONS_FILE = path.join(DATA_DIR, 'suggestions.json');
 const VIDEO_ROOMS_FILE = path.join(DATA_DIR, 'video_rooms.json');
-const SESSION_SECRET = process.env.SESSION_SECRET || 'vnuchok-session-secret-key-2026';
-const ADMIN_SECRET_CODE = process.env.ADMIN_SECRET_CODE || 'VNUCHOK-ADMIN-2026';
+const TOMBSTONES_FILE = path.join(DATA_DIR, 'account_tombstones.json');
+
+// ----------------- Secrets (no defaults: missing or weak secrets disable the dependent feature) -----------------
+const sessionSecretCheck = evaluateSecret(process.env.SESSION_SECRET, SESSION_SECRET_MIN_LENGTH);
+const SESSION_SECRET: string | null = sessionSecretCheck.value;
+const adminCodeCheck = evaluateSecret(process.env.ADMIN_SECRET_CODE, ADMIN_CODE_MIN_LENGTH);
+const ADMIN_SECRET_CODE: string | null = adminCodeCheck.value;
+// Optional explicit allow-list of administrator ids. When set, ONLY these ids are administrators.
+const ADMIN_USER_IDS = parseAdminAllowlist(process.env.ADMIN_USER_IDS);
+const RECOVERY_KEY: Buffer | null = SESSION_SECRET ? deriveRecoveryKey(SESSION_SECRET) : null;
+
+if (!SESSION_SECRET) {
+  console.warn(
+    `[security] SESSION_SECRET: ${sessionSecretCheck.status}. Защищённые токены восстановления аккаунтов отключены. ` +
+      `Задайте случайную строку длиной от ${SESSION_SECRET_MIN_LENGTH} символов.`
+  );
+}
+if (ADMIN_USER_IDS.size > 0) {
+  console.info(`[security] Администраторы заданы списком ADMIN_USER_IDS (${ADMIN_USER_IDS.size}). Получение прав по коду отключено.`);
+} else if (!ADMIN_SECRET_CODE) {
+  console.warn(
+    `[security] ADMIN_SECRET_CODE: ${adminCodeCheck.status}. Получение прав администратора по коду отключено.`
+  );
+}
 
 if (!fs.existsSync(DATA_DIR)) {
   fs.mkdirSync(DATA_DIR, { recursive: true });
@@ -55,13 +91,29 @@ if (!fs.existsSync(BACKUP_DIR)) {
   fs.mkdirSync(BACKUP_DIR, { recursive: true });
 }
 
-// Create automatic safe reversible backup of existing JSON stores on server boot
+// Create automatic safe reversible backup of existing JSON stores on server boot.
+// A file that cannot be parsed is NOT copied, so a corrupted store never overwrites the last good backup.
 function createSafeDataBackup() {
   try {
-    const filesToBackup = ['users.json', 'conversations.json', 'sessions.json', 'family.json', 'suggestions.json'];
+    const filesToBackup = [
+      'users.json',
+      'conversations.json',
+      'sessions.json',
+      'family.json',
+      'suggestions.json',
+      'feedback.json',
+      'video_rooms.json',
+      'account_tombstones.json',
+    ];
     for (const fileName of filesToBackup) {
       const src = path.join(DATA_DIR, fileName);
       if (fs.existsSync(src)) {
+        try {
+          JSON.parse(fs.readFileSync(src, 'utf-8'));
+        } catch {
+          console.error(`Data backup skipped: ${fileName} is not valid JSON; previous backup kept.`);
+          continue;
+        }
         const dest = path.join(BACKUP_DIR, `${fileName}.bak`);
         fs.copyFileSync(src, dest);
       }
@@ -133,7 +185,11 @@ interface StoredUser {
   twoFactorSecret?: string;
   twoFactorPendingSecret?: string;
   twoFactorBackupCodes?: string[];
+  twoFactorPendingBackupCodes?: string[];
   isAdmin?: boolean;
+  adminGrantedAt?: number;
+  recoveredAt?: number;
+  recoveryMethod?: 'sealed_token' | 'legacy_reregistration';
   settings?: Record<string, any>;
   completedLessons?: string[];
   reminders?: any[];
@@ -145,6 +201,17 @@ interface StoredUser {
   notifications?: any[];
 }
 
+/**
+ * Single source of truth for administrator rights.
+ * If ADMIN_USER_IDS is configured, it is authoritative (stored flags are ignored),
+ * which lets the owner revoke rights obtained earlier through the old public default code.
+ */
+function isAdminUser(u: StoredUser | null | undefined): boolean {
+  if (!u) return false;
+  if (ADMIN_USER_IDS.size > 0) return ADMIN_USER_IDS.has(u.id);
+  return u.isAdmin === true;
+}
+
 function serializePublicUser(u: StoredUser) {
   return {
     id: u.id,
@@ -152,7 +219,7 @@ function serializePublicUser(u: StoredUser) {
     createdAt: u.createdAt,
     favorites: u.favorites || [],
     twoFactorEnabled: Boolean(u.twoFactorEnabled),
-    isAdmin: Boolean(u.isAdmin),
+    isAdmin: isAdminUser(u),
     settings: u.settings || undefined,
     completedLessons: u.completedLessons || [],
     reminders: u.reminders || [],
@@ -173,16 +240,56 @@ interface StoredConversation {
   updatedAt: number;
 }
 
+class StorageCorruptedError extends Error {
+  constructor(file: string) {
+    super(`Storage file ${path.basename(file)} is unreadable; refusing to continue to avoid overwriting accounts.`);
+  }
+}
+
 function loadUsers(): Record<string, StoredUser> {
+  if (!fs.existsSync(USERS_FILE)) return {};
+  let parsed: unknown;
   try {
-    if (fs.existsSync(USERS_FILE)) {
-      const data = fs.readFileSync(USERS_FILE, 'utf-8');
-      return JSON.parse(data);
+    parsed = JSON.parse(fs.readFileSync(USERS_FILE, 'utf-8'));
+  } catch (err) {
+    // Previously this returned {} and the next save overwrote every account.
+    // Fail loudly instead: requests get HTTP 500, data on disk stays intact.
+    console.error('Error loading users (file kept untouched):', (err as Error)?.message);
+    throw new StorageCorruptedError(USERS_FILE);
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new StorageCorruptedError(USERS_FILE);
+  }
+  return parsed as Record<string, StoredUser>;
+}
+
+// ----------------- Deleted-account tombstones (prevent resurrection through recovery tokens) -----------------
+function loadTombstones(): Set<string> {
+  try {
+    if (fs.existsSync(TOMBSTONES_FILE)) {
+      const parsed = JSON.parse(fs.readFileSync(TOMBSTONES_FILE, 'utf-8'));
+      if (Array.isArray(parsed)) return new Set(parsed.map((x: any) => String(x?.idHash || '')).filter(Boolean));
     }
   } catch (err) {
-    console.error('Error loading users:', err);
+    console.error('Error loading account tombstones:', (err as Error)?.message);
   }
-  return {};
+  return new Set();
+}
+
+function addTombstone(userId: string) {
+  try {
+    let list: Array<{ idHash: string; deletedAt: number }> = [];
+    if (fs.existsSync(TOMBSTONES_FILE)) {
+      const parsed = JSON.parse(fs.readFileSync(TOMBSTONES_FILE, 'utf-8'));
+      if (Array.isArray(parsed)) list = parsed;
+    }
+    list.push({ idHash: sha256Hex(userId), deletedAt: Date.now() });
+    const tempFile = `${TOMBSTONES_FILE}.tmp`;
+    fs.writeFileSync(tempFile, JSON.stringify(list.slice(-50000), null, 2), 'utf-8');
+    fs.renameSync(tempFile, TOMBSTONES_FILE);
+  } catch (err) {
+    console.error('Error saving account tombstone:', (err as Error)?.message);
+  }
 }
 
 function saveUsers(users: Record<string, StoredUser>) {
@@ -314,21 +421,101 @@ function getSessionUser(req: Request): StoredUser | null {
   return users[session.userId] || null;
 }
 
-// Rate limiting in-memory
-const rateLimitMap: Map<string, { count: number; resetAt: number }> = new Map();
-function checkRateLimit(ip: string, maxRequests = 20, windowMs = 60000): boolean {
-  const now = Date.now();
-  const entry = rateLimitMap.get(ip) || { count: 0, resetAt: now + windowMs };
+// Rate limiting in-memory (per instance), with periodic cleanup of expired buckets
+const rateLimiter = new RateLimiter();
+function checkRateLimit(key: string, maxRequests = 20, windowMs = 60000): boolean {
+  return rateLimiter.hit(key, maxRequests, windowMs);
+}
 
-  if (now > entry.resetAt) {
-    entry.count = 1;
-    entry.resetAt = now + windowMs;
-  } else {
-    entry.count++;
+function clientIpOf(req: Request): string {
+  return req.ip || req.socket.remoteAddress || 'unknown';
+}
+
+// ----------------- Account recovery helpers -----------------
+const recoveryStats = {
+  sealedTokenRestores: 0,
+  sealedTokenRejected: 0,
+  sealedTokenConflicts: 0,
+  legacyReregistrations: 0,
+  legacyVaultIgnored: 0,
+};
+
+/** Issues a sealed recovery token for the account (or undefined when SESSION_SECRET is not configured). */
+function issueRecoveryToken(u: StoredUser): string | undefined {
+  if (!RECOVERY_KEY) return undefined;
+  try {
+    return sealRecoveryToken(u, RECOVERY_KEY);
+  } catch {
+    return undefined;
   }
-  rateLimitMap.set(ip, entry);
+}
 
-  return entry.count <= maxRequests;
+/**
+ * Restores an account that disappeared from server storage, using ONLY a token sealed by this server.
+ * Never overwrites an existing record, never restores deleted accounts, never grants admin rights,
+ * and writes nothing unless the password matches the sealed hash.
+ */
+function tryRestoreFromSealedToken(
+  users: Record<string, StoredUser>,
+  token: unknown,
+  normalizedUsername: string,
+  password: string
+): StoredUser | null {
+  if (!RECOVERY_KEY || typeof token !== 'string') return null;
+  const payload = openRecoveryToken(token, RECOVERY_KEY);
+  if (!payload) {
+    recoveryStats.sealedTokenRejected += 1;
+    return null;
+  }
+  if (normalizeUsernameLookup(payload.username) !== normalizedUsername) {
+    recoveryStats.sealedTokenRejected += 1;
+    return null;
+  }
+  if (users[payload.id]) {
+    // Same id already exists (possibly under another name) — never overwrite.
+    recoveryStats.sealedTokenConflicts += 1;
+    recordPlatformEvent('auth_error', 'Восстановление отклонено: конфликт идентификатора аккаунта', '/api/auth/login');
+    return null;
+  }
+  if (loadTombstones().has(sha256Hex(payload.id))) {
+    recoveryStats.sealedTokenRejected += 1;
+    return null;
+  }
+  if (!verifyPasswordHash(password, payload.salt, payload.passwordHash)) {
+    return null;
+  }
+  const restored: StoredUser = {
+    id: payload.id,
+    username: payload.username.trim(),
+    salt: payload.salt,
+    passwordHash: payload.passwordHash,
+    createdAt: payload.createdAt,
+    favorites: [],
+    recoveredAt: Date.now(),
+    recoveryMethod: 'sealed_token',
+  };
+  if (payload.twoFactorEnabled && payload.twoFactorSecret) {
+    restored.twoFactorEnabled = true;
+    restored.twoFactorSecret = payload.twoFactorSecret;
+    restored.twoFactorBackupCodes = payload.twoFactorBackupCodes || [];
+  }
+  users[restored.id] = restored;
+  saveUsers(users);
+  recoveryStats.sealedTokenRestores += 1;
+  recordPlatformEvent('system_info', 'Аккаунт восстановлен по защищённому токену после потери данных сервера', '/api/auth/login');
+  return restored;
+}
+
+function isPlainObject(v: unknown): v is Record<string, unknown> {
+  return Boolean(v) && typeof v === 'object' && !Array.isArray(v);
+}
+
+function jsonSize(v: unknown): number {
+  try {
+    return Buffer.byteLength(JSON.stringify(v ?? null), 'utf8');
+  } catch {
+    return Number.MAX_SAFE_INTEGER;
+  }
 }
 
 // ----------------- App & Middleware -----------------
@@ -370,7 +557,8 @@ app.use((req: Request, res: Response, next: NextFunction) => {
 });
 
 app.use(express.json({ limit: '8mb' }));
-app.use(cookieParser(SESSION_SECRET));
+// Session cookies are random 256-bit tokens and are not signed; the secret is passed only when configured.
+app.use(cookieParser(SESSION_SECRET ?? undefined));
 
 const FEEDBACK_FILE = path.join(DATA_DIR, 'feedback.json');
 
@@ -1014,15 +1202,18 @@ app.get('/api/news', async (req: Request, res: Response) => {
 
 // ----------------- Real Authentication API -----------------
 app.post('/api/auth/register', (req: Request, res: Response) => {
-  const clientIp = req.ip || req.socket.remoteAddress || 'unknown';
+  const clientIp = clientIpOf(req);
   if (!checkRateLimit(`reg:${clientIp}`, 12, 60000)) {
     return res.status(429).json({ error: 'rate_limited' });
   }
 
-  const { username, password, clientVaultEntry } = req.body || {};
-  if (!username || !password) {
+  // NOTE: `clientVaultEntry` may still be sent by older clients. It is ignored:
+  // data stored in the browser is never used to decide who owns an account.
+  const { username, password, restoreReason } = req.body || {};
+  if (!username || !password || typeof username !== 'string' || typeof password !== 'string') {
     return res.status(400).json({ error: 'missing_fields' });
   }
+  if (req.body?.clientVaultEntry) recoveryStats.legacyVaultIgnored += 1;
 
   const userVal = validateUsername(username);
   if (!userVal.valid) {
@@ -1039,15 +1230,7 @@ app.post('/api/auth/register', (req: Request, res: Response) => {
   const existing = Object.values(users).find(
     (u) => normalizeUsernameLookup(u.username) === normalizedTarget
   );
-
-  // If the account already exists in server storage OR in the client's hashed vault,
-  // reject registration with 409 username_taken so registration is never used as login.
-  if (
-    existing ||
-    (clientVaultEntry &&
-      typeof clientVaultEntry === 'object' &&
-      normalizeUsernameLookup(clientVaultEntry.username) === normalizedTarget)
-  ) {
+  if (existing) {
     return res.status(409).json({ error: 'username_taken' });
   }
 
@@ -1063,6 +1246,14 @@ app.post('/api/auth/register', (req: Request, res: Response) => {
     createdAt: Date.now(),
     favorites: [],
   };
+  // The person re-creates an account that this device remembers but the server lost.
+  // This is an ordinary registration of a FREE name with a new id and a server-side hash;
+  // the marker only helps the owner see how many accounts depended on the old mechanism.
+  if (restoreReason === 'legacy_device_record') {
+    newUser.recoveredAt = Date.now();
+    newUser.recoveryMethod = 'legacy_reregistration';
+    recoveryStats.legacyReregistrations += 1;
+  }
 
   users[userId] = newUser;
   saveUsers(users);
@@ -1074,32 +1265,38 @@ app.post('/api/auth/register', (req: Request, res: Response) => {
     status: 'ok',
     token,
     user: serializePublicUser(newUser),
-    vaultSnapshot: {
-      id: newUser.id,
-      username: newUser.username,
-      salt: newUser.salt,
-      passwordHash: newUser.passwordHash,
-      createdAt: newUser.createdAt,
-    },
+    recoveryToken: issueRecoveryToken(newUser),
   });
 });
 
-// Short-lived pending 2FA challenges (valid for 10 minutes)
+// Short-lived pending 2FA challenges (valid for 10 minutes, max 5 wrong codes each)
 const pending2faChallenges: Map<
   string,
-  { userId: string; remember: boolean; expiresAt: number }
+  { userId: string; remember: boolean; expiresAt: number; failures: number }
 > = new Map();
+const MAX_2FA_FAILURES_PER_CHALLENGE = 5;
+
+function cleanupExpiredChallenges() {
+  const now = Date.now();
+  for (const [k, v] of pending2faChallenges) {
+    if (now > v.expiresAt) pending2faChallenges.delete(k);
+  }
+}
 
 app.post('/api/auth/login', (req: Request, res: Response) => {
-  const clientIp = req.ip || req.socket.remoteAddress || 'unknown';
+  const clientIp = clientIpOf(req);
   if (!checkRateLimit(`login:${clientIp}`, 15, 60000)) {
     return res.status(429).json({ error: 'rate_limited' });
   }
 
-  const { username, password, remember, clientVaultEntry, allowSeamlessRecovery } = req.body || {};
-  if (!username || !password) {
+  // `clientVaultEntry` and `allowSeamlessRecovery` from older clients are accepted for
+  // compatibility but IGNORED: login never creates accounts and never trusts client-side
+  // id/username/salt/passwordHash. The only restore path is a token sealed by this server.
+  const { username, password, remember, recoveryToken } = req.body || {};
+  if (!username || !password || typeof username !== 'string' || typeof password !== 'string') {
     return res.status(400).json({ error: 'missing_fields' });
   }
+  if (req.body?.clientVaultEntry || req.body?.allowSeamlessRecovery) recoveryStats.legacyVaultIgnored += 1;
 
   const users = loadUsers();
   const normalizedTarget = normalizeUsernameLookup(String(username));
@@ -1107,53 +1304,8 @@ app.post('/api/auth/login', (req: Request, res: Response) => {
     (u) => normalizeUsernameLookup(u.username) === normalizedTarget
   );
 
-  // If the server container restarted and wiped ephemeral users.json, recover the
-  // existing account from the client's scrypt-hashed vault entry (still verifying password!).
-  if (
-    !user &&
-    clientVaultEntry &&
-    typeof clientVaultEntry === 'object' &&
-    typeof clientVaultEntry.id === 'string' &&
-    typeof clientVaultEntry.username === 'string' &&
-    typeof clientVaultEntry.salt === 'string' &&
-    typeof clientVaultEntry.passwordHash === 'string' &&
-    normalizeUsernameLookup(clientVaultEntry.username) === normalizedTarget
-  ) {
-    const recoveredUser: StoredUser = {
-      id: clientVaultEntry.id,
-      username: clientVaultEntry.username.trim(),
-      salt: clientVaultEntry.salt,
-      passwordHash: clientVaultEntry.passwordHash,
-      createdAt: Number(clientVaultEntry.createdAt) || Date.now(),
-      favorites: Array.isArray(clientVaultEntry.favorites) ? clientVaultEntry.favorites : [],
-    };
-    users[recoveredUser.id] = recoveredUser;
-    saveUsers(users);
-    user = recoveredUser;
-  }
-
-  // If an account was created before container restart and before clientVaultEntry existed,
-  // seamlessly restore it on login when credentials pass standard validation.
-  if (!user && allowSeamlessRecovery === true) {
-    const uVal = validateUsername(username);
-    const pVal = validatePassword(password);
-    if (uVal.valid && pVal.valid) {
-      const trimmedUsername = String(username).trim().replace(/\s+/g, ' ');
-      const userId = `usr_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
-      const salt = crypto.randomBytes(16).toString('hex');
-      const passwordHash = hashPassword(String(password), salt);
-      const restoredUser: StoredUser = {
-        id: userId,
-        username: trimmedUsername,
-        salt,
-        passwordHash,
-        createdAt: Date.now(),
-        favorites: [],
-      };
-      users[userId] = restoredUser;
-      saveUsers(users);
-      user = restoredUser;
-    }
+  if (!user && recoveryToken) {
+    user = tryRestoreFromSealedToken(users, recoveryToken, normalizedTarget, password) || undefined;
   }
 
   if (!user) {
@@ -1166,11 +1318,13 @@ app.post('/api/auth/login', (req: Request, res: Response) => {
 
   // Check if 2-Factor Authentication is enabled for this user
   if (user.twoFactorEnabled && user.twoFactorSecret) {
+    cleanupExpiredChallenges();
     const tempToken = crypto.randomBytes(24).toString('hex');
     pending2faChallenges.set(tempToken, {
       userId: user.id,
       remember: Boolean(remember),
       expiresAt: Date.now() + 10 * 60 * 1000,
+      failures: 0,
     });
     return res.json({
       status: '2fa_required',
@@ -1191,18 +1345,12 @@ app.post('/api/auth/login', (req: Request, res: Response) => {
     status: 'ok',
     token,
     user: serializePublicUser(user),
-    vaultSnapshot: {
-      id: user.id,
-      username: user.username,
-      salt: user.salt,
-      passwordHash: user.passwordHash,
-      createdAt: user.createdAt,
-    },
+    recoveryToken: issueRecoveryToken(user),
   });
 });
 
 app.post('/api/auth/2fa/verify-login', (req: Request, res: Response) => {
-  const clientIp = req.ip || req.socket.remoteAddress || 'unknown';
+  const clientIp = clientIpOf(req);
   if (!checkRateLimit(`2fa:${clientIp}`, 15, 60000)) {
     return res.status(429).json({ error: 'rate_limited' });
   }
@@ -1225,18 +1373,25 @@ app.post('/api/auth/2fa/verify-login', (req: Request, res: Response) => {
     return res.status(401).json({ error: 'user_not_found' });
   }
 
-  const cleanCode = String(code).replace(/\D/g, '');
-  let verified = verifyTotpCode(user.twoFactorSecret, cleanCode);
-
-  if (!verified && Array.isArray(user.twoFactorBackupCodes)) {
-    const backupIdx = user.twoFactorBackupCodes.indexOf(cleanCode);
-    if (backupIdx !== -1) {
-      verified = true;
+  const check = checkSecondFactor(user.twoFactorSecret, user.twoFactorBackupCodes, code);
+  if (!check.ok) {
+    challenge.failures += 1;
+    if (challenge.failures >= MAX_2FA_FAILURES_PER_CHALLENGE) {
+      // Too many wrong codes for this password check: start over with the password.
+      pending2faChallenges.delete(String(tempToken));
+      return res.status(401).json({ error: 'challenge_expired' });
     }
+    return res.status(401).json({ error: 'invalid_2fa_code' });
   }
 
-  if (!verified) {
-    return res.status(401).json({ error: 'invalid_2fa_code' });
+  let newBackupCodes: string[] = [];
+  if (check.method === 'backup') {
+    // Backup codes are single-use. If few are left, top up so the person is never locked out;
+    // the new codes are returned once in this response and shown on screen.
+    const topped = replenishIfLow(check.remainingBackupCodes);
+    user.twoFactorBackupCodes = topped.codes;
+    newBackupCodes = topped.issued;
+    saveUsers(users);
   }
 
   pending2faChallenges.delete(String(tempToken));
@@ -1252,10 +1407,14 @@ app.post('/api/auth/2fa/verify-login', (req: Request, res: Response) => {
     status: 'ok',
     token,
     user: serializePublicUser(user),
+    usedBackupCode: check.method === 'backup',
+    backupCodesRemaining: (user.twoFactorBackupCodes || []).length,
+    newBackupCodes: newBackupCodes.length > 0 ? newBackupCodes : undefined,
+    recoveryToken: issueRecoveryToken(user),
   });
 });
 
-// Setup 2FA (generates secret, otpauth URI, backup codes, and current 6-digit code)
+// Setup 2FA (generates a pending secret and a fresh set of backup codes; nothing is active until /enable)
 app.post('/api/auth/2fa/setup', (req: Request, res: Response) => {
   const sessionUser = getSessionUser(req);
   if (!sessionUser) {
@@ -1267,18 +1426,24 @@ app.post('/api/auth/2fa/setup', (req: Request, res: Response) => {
   if (!user) {
     return res.status(404).json({ error: 'user_not_found' });
   }
+  if (user.twoFactorEnabled && user.twoFactorSecret) {
+    // Re-running setup must not reveal the active codes of an enabled 2FA.
+    return res.status(409).json({ error: 'already_enabled' });
+  }
 
   const secret = user.twoFactorPendingSecret || generateBase32Secret(10);
   const backupCodes =
-    user.twoFactorBackupCodes && user.twoFactorBackupCodes.length > 0
-      ? user.twoFactorBackupCodes
-      : generateBackupCodes(4);
+    Array.isArray(user.twoFactorPendingBackupCodes) && user.twoFactorPendingBackupCodes.length > 0
+      ? user.twoFactorPendingBackupCodes
+      : generateBackupCodes(BACKUP_CODES_PER_SET);
 
   user.twoFactorPendingSecret = secret;
-  user.twoFactorBackupCodes = backupCodes;
+  user.twoFactorPendingBackupCodes = backupCodes;
   saveUsers(users);
 
   const otpauthUrl = buildOtpAuthUri(user.username, secret, 'Внучок');
+  // The code of the PENDING secret is still returned so the existing screen keeps working.
+  // It does not weaken an active 2FA: setup is refused once 2FA is enabled.
   const currentCode = generateTotpCode(secret);
 
   return res.json({
@@ -1296,7 +1461,7 @@ app.post('/api/auth/2fa/enable', (req: Request, res: Response) => {
     return res.status(401).json({ error: 'unauthorized' });
   }
 
-  const { code } = req.body;
+  const { code } = req.body || {};
   const cleanCode = String(code || '').replace(/\D/g, '');
   if (cleanCode.length !== 6) {
     return res.status(400).json({ error: 'invalid_2fa_code' });
@@ -1308,35 +1473,33 @@ app.post('/api/auth/2fa/enable', (req: Request, res: Response) => {
     return res.status(400).json({ error: 'setup_not_initialized' });
   }
 
-  const isTotpOk = verifyTotpCode(user.twoFactorPendingSecret, cleanCode);
-  const isBackupOk = (user.twoFactorBackupCodes || []).includes(cleanCode);
-
-  if (!isTotpOk && !isBackupOk) {
+  const pendingCodes =
+    Array.isArray(user.twoFactorPendingBackupCodes) && user.twoFactorPendingBackupCodes.length > 0
+      ? user.twoFactorPendingBackupCodes
+      : generateBackupCodes(BACKUP_CODES_PER_SET);
+  const check = checkSecondFactor(user.twoFactorPendingSecret, pendingCodes, cleanCode);
+  if (!check.ok) {
     return res.status(400).json({ error: 'invalid_2fa_code' });
   }
 
   user.twoFactorSecret = user.twoFactorPendingSecret;
   delete user.twoFactorPendingSecret;
   user.twoFactorEnabled = true;
-  if (!user.twoFactorBackupCodes || user.twoFactorBackupCodes.length === 0) {
-    user.twoFactorBackupCodes = generateBackupCodes(4);
-  }
+  // If a backup code was used to confirm, it is consumed like any other use.
+  user.twoFactorBackupCodes = check.remainingBackupCodes;
+  delete user.twoFactorPendingBackupCodes;
   saveUsers(users);
 
   return res.json({
     status: 'enabled',
     backupCodes: user.twoFactorBackupCodes,
-    user: {
-      id: user.id,
-      username: user.username,
-      createdAt: user.createdAt,
-      favorites: user.favorites || [],
-      twoFactorEnabled: true,
-    },
+    user: serializePublicUser(user),
+    recoveryToken: issueRecoveryToken(user),
   });
 });
 
-// Get 2FA status & backup codes for currently authenticated user
+// 2FA status. Never returns the live code or stored backup codes (a stolen session must not
+// be enough to bypass the second factor); only how many backup codes are left.
 app.get('/api/auth/2fa/info', (req: Request, res: Response) => {
   const sessionUser = getSessionUser(req);
   if (!sessionUser) {
@@ -1351,16 +1514,37 @@ app.get('/api/auth/2fa/info', (req: Request, res: Response) => {
 
   return res.json({
     twoFactorEnabled: Boolean(user.twoFactorEnabled),
-    backupCodes: user.twoFactorBackupCodes || [],
-    currentCode: user.twoFactorSecret ? generateTotpCode(user.twoFactorSecret) : null,
+    backupCodes: [],
+    backupCodesRemaining: (user.twoFactorBackupCodes || []).length,
+    currentCode: null,
   });
 });
 
-// Disable 2FA
+/** Re-authentication for sensitive 2FA operations: password AND a valid second factor. */
+function reauthWithPasswordAndCode(
+  user: StoredUser,
+  password: unknown,
+  code: unknown
+): { ok: true; remainingBackupCodes: string[] } | { ok: false; error: string } {
+  if (typeof password !== 'string' || !password || typeof code === 'undefined' || code === null || code === '') {
+    return { ok: false, error: 'reauth_required' };
+  }
+  if (!verifyPasswordHash(password, user.salt, user.passwordHash)) {
+    return { ok: false, error: 'wrong_password' };
+  }
+  const check = checkSecondFactor(user.twoFactorSecret, user.twoFactorBackupCodes, code);
+  if (!check.ok) return { ok: false, error: 'invalid_2fa_code' };
+  return { ok: true, remainingBackupCodes: check.remainingBackupCodes };
+}
+
+// Disable 2FA — requires the password and a current code (or an unused backup code)
 app.post('/api/auth/2fa/disable', (req: Request, res: Response) => {
   const sessionUser = getSessionUser(req);
   if (!sessionUser) {
     return res.status(401).json({ error: 'unauthorized' });
+  }
+  if (!checkRateLimit(`2fa-reauth:${sessionUser.id}`, 5, 15 * 60 * 1000)) {
+    return res.status(429).json({ error: 'rate_limited' });
   }
 
   const users = loadUsers();
@@ -1368,15 +1552,60 @@ app.post('/api/auth/2fa/disable', (req: Request, res: Response) => {
   if (!user) {
     return res.status(404).json({ error: 'user_not_found' });
   }
+  if (!user.twoFactorEnabled || !user.twoFactorSecret) {
+    return res.json({ status: 'disabled', user: serializePublicUser(user) });
+  }
+
+  const { password, code } = req.body || {};
+  const reauth = reauthWithPasswordAndCode(user, password, code);
+  if (!reauth.ok) {
+    return res.status(reauth.error === 'reauth_required' ? 400 : 403).json({
+      error: reauth.error,
+      message: 'Для отключения двухфакторной защиты введите пароль и код из приложения или резервный код.',
+    });
+  }
 
   user.twoFactorEnabled = false;
   delete user.twoFactorSecret;
   delete user.twoFactorPendingSecret;
+  delete user.twoFactorBackupCodes;
+  delete user.twoFactorPendingBackupCodes;
   saveUsers(users);
 
   return res.json({
     status: 'disabled',
     user: serializePublicUser(user),
+    recoveryToken: issueRecoveryToken(user),
+  });
+});
+
+// Issue a fresh set of backup codes — requires the password and a valid second factor
+app.post('/api/auth/2fa/backup-codes', (req: Request, res: Response) => {
+  const sessionUser = getSessionUser(req);
+  if (!sessionUser) {
+    return res.status(401).json({ error: 'unauthorized' });
+  }
+  if (!checkRateLimit(`2fa-reauth:${sessionUser.id}`, 5, 15 * 60 * 1000)) {
+    return res.status(429).json({ error: 'rate_limited' });
+  }
+  const users = loadUsers();
+  const user = users[sessionUser.id];
+  if (!user || !user.twoFactorEnabled || !user.twoFactorSecret) {
+    return res.status(400).json({ error: 'two_factor_not_enabled' });
+  }
+  const { password, code } = req.body || {};
+  const reauth = reauthWithPasswordAndCode(user, password, code);
+  if (!reauth.ok) {
+    return res.status(reauth.error === 'reauth_required' ? 400 : 403).json({ error: reauth.error });
+  }
+  const fresh = generateBackupCodes(BACKUP_CODES_PER_SET);
+  user.twoFactorBackupCodes = fresh;
+  saveUsers(users);
+  return res.json({
+    status: 'ok',
+    backupCodes: fresh,
+    backupCodesRemaining: fresh.length,
+    recoveryToken: issueRecoveryToken(user),
   });
 });
 
@@ -1387,13 +1616,7 @@ app.get('/api/auth/me', (req: Request, res: Response) => {
   }
   return res.json({
     user: serializePublicUser(user),
-    vaultSnapshot: {
-      id: user.id,
-      username: user.username,
-      salt: user.salt,
-      passwordHash: user.passwordHash,
-      createdAt: user.createdAt,
-    },
+    recoveryToken: issueRecoveryToken(user),
   });
 });
 
@@ -1419,6 +1642,15 @@ app.post('/api/auth/sync-profile', (req: Request, res: Response) => {
     scamChecksCount,
     notifications,
   } = req.body || {};
+  // Bounded profile: rejects oversized payloads instead of growing users.json without limit.
+  if (
+    (settings !== undefined && settings !== null && (!isPlainObject(settings) || jsonSize(settings) > 16 * 1024)) ||
+    (reminders !== undefined && jsonSize(reminders) > 64 * 1024) ||
+    (lessonHistory !== undefined && jsonSize(lessonHistory) > 64 * 1024) ||
+    (notifications !== undefined && jsonSize(notifications) > 64 * 1024)
+  ) {
+    return res.status(413).json({ error: 'payload_too_large' });
+  }
   if (settings && typeof settings === 'object') {
     current.settings = {
       ...(current.settings || {}),
@@ -1508,6 +1740,11 @@ app.delete('/api/auth/account', (req: Request, res: Response) => {
   const users = loadUsers();
   delete users[user.id];
   saveUsers(users);
+  // Remember that this id was deleted, so a recovery token cannot bring the account back.
+  addTombstone(user.id);
+
+  // Remove video rooms hosted by this user
+  saveVideoRooms(loadVideoRooms().filter((r) => r.hostUserId !== user.id));
 
   // Delete all conversations belonging to this user
   const convos = loadConversations();
@@ -1560,7 +1797,11 @@ app.post('/api/family/invite', (req: Request, res: Response) => {
     return res.json({ status: 'ok', link: existingPending });
   }
 
-  const rawHex = crypto.randomBytes(3).toString('hex').toUpperCase();
+  if (!checkRateLimit(`fam-invite:${user.id}`, 10, 60 * 60 * 1000)) {
+    return res.status(429).json({ error: 'rate_limited', message: 'Слишком много приглашений. Попробуйте позже.' });
+  }
+  // 48 random bits (12 hex chars). Older 6-char codes stay valid; the client validator accepts 6–12 chars.
+  const rawHex = crypto.randomBytes(6).toString('hex').toUpperCase();
   const inviteCode = `FAM-${rawHex}`;
   const now = Date.now();
   const newLink: StoredFamilyLink = {
@@ -1586,6 +1827,17 @@ app.post('/api/family/accept', (req: Request, res: Response) => {
   const user = getSessionUser(req);
   if (!user) {
     return res.status(401).json({ error: 'unauthorized', message: 'Войдите в свой аккаунт, чтобы принять приглашение родственника.' });
+  }
+  // Invite codes are short: limit guessing per account and per address.
+  const ip = clientIpOf(req);
+  if (
+    !checkRateLimit(`fam-accept:user:${user.id}`, 10, 15 * 60 * 1000) ||
+    !checkRateLimit(`fam-accept:ip:${ip}`, 20, 15 * 60 * 1000)
+  ) {
+    return res.status(429).json({
+      error: 'rate_limited',
+      message: 'Слишком много попыток ввода кода. Подождите 15 минут и попробуйте снова.',
+    });
   }
   const rawCode = String(req.body?.inviteCode || '')
     .trim()
@@ -1711,6 +1963,18 @@ app.post('/api/family/links/:id/share', (req: Request, res: Response) => {
   if (!title) {
     return res.status(400).json({ error: 'missing_fields' });
   }
+  // Only ordinary web links may be sent to a relative (no javascript:, data:, file: …).
+  if (externalUrl) {
+    let parsedUrl: URL | null = null;
+    try {
+      parsedUrl = new URL(String(externalUrl));
+    } catch {
+      parsedUrl = null;
+    }
+    if (!parsedUrl || (parsedUrl.protocol !== 'https:' && parsedUrl.protocol !== 'http:')) {
+      return res.status(400).json({ error: 'invalid_url', message: 'Можно отправлять только ссылки, начинающиеся с https://' });
+    }
+  }
 
   const itemId = `fitem_${Date.now()}_${crypto.randomBytes(2).toString('hex')}`;
   link.sharedInstructions.unshift({
@@ -1753,6 +2017,10 @@ app.post('/api/family/links/:id/respond', (req: Request, res: Response) => {
   const targetItem = link.sharedInstructions.find(
     (it) => it.id === itemId || it.instructionId === itemId
   );
+  // Only the recipient decides; the sender cannot accept their own suggestion on the other person's behalf.
+  if (targetItem && normalizeUsernameLookup(targetItem.sharedBy) === normalizeUsernameLookup(user.username)) {
+    return res.status(403).json({ error: 'forbidden', message: 'Решение принимает получатель.' });
+  }
   if (targetItem) {
     targetItem.status = decision;
     link.updatedAt = Date.now();
@@ -1903,28 +2171,71 @@ function saveVideoRooms(rooms: StoredVideoRoom[]) {
   } catch {}
 }
 
-app.get('/api/family/video-rooms', (_req: Request, res: Response) => {
-  const rooms = loadVideoRooms().sort((a, b) => b.createdAt - a.createdAt).slice(0, 20);
+/** Ids of people connected to the user through an ACTIVE family link (including the user). */
+function familyCircleUserIds(userId: string): Set<string> {
+  const ids = new Set<string>([userId]);
+  for (const l of loadFamilyLinks()) {
+    if (l.status !== 'active') continue;
+    if (l.primaryUserId === userId && l.helperUserId) ids.add(l.helperUserId);
+    if (l.helperUserId === userId) ids.add(l.primaryUserId);
+  }
+  return ids;
+}
+
+/** Public shape of a room: no internal user ids; joinUrl/hostName are the names the UI reads. */
+function serializeVideoRoom(r: StoredVideoRoom) {
+  return {
+    id: r.id,
+    roomCode: r.roomCode,
+    title: r.title,
+    hostUsername: r.hostUsername,
+    hostName: r.hostUsername,
+    jitsiRoomName: r.jitsiRoomName,
+    jitsiUrl: r.jitsiUrl,
+    joinUrl: r.jitsiUrl,
+    createdAt: r.createdAt,
+  };
+}
+
+// Only the signed-in person's own rooms and rooms of their active family circle are listed.
+app.get('/api/family/video-rooms', (req: Request, res: Response) => {
+  const sessionUser = getSessionUser(req);
+  if (!sessionUser) {
+    return res.status(401).json({ error: 'unauthorized', rooms: [] });
+  }
+  const circle = familyCircleUserIds(sessionUser.id);
+  const rooms = loadVideoRooms()
+    .filter((r) => Boolean(r.hostUserId) && circle.has(r.hostUserId as string))
+    .sort((a, b) => b.createdAt - a.createdAt)
+    .slice(0, 20)
+    .map(serializeVideoRoom);
   return res.json({ status: 'ok', rooms });
 });
 
 app.post('/api/family/video-rooms', (req: Request, res: Response) => {
   const sessionUser = getSessionUser(req);
-  const { title, hostName } = req.body || {};
+  if (!sessionUser) {
+    return res.status(401).json({
+      error: 'unauthorized',
+      message: 'Войдите в аккаунт, чтобы создать семейную видеовстречу.',
+    });
+  }
+  if (!checkRateLimit(`vroom:${sessionUser.id}`, 10, 60 * 60 * 1000)) {
+    return res.status(429).json({ error: 'rate_limited', message: 'Слишком много новых комнат. Попробуйте позже.' });
+  }
+  const { title } = req.body || {};
   const cleanTitle =
     sanitizeText(String(title || 'Семейная видеовстреча «Внучок»'), 100) ||
     'Семейная видеовстреча «Внучок»';
   const roomCode = `FAM-VIDEO-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
-  const jitsiRoomName = `VnuchokFamilyCare_${roomCode.replace(/[^A-Za-z0-9]/g, '')}`;
+  // The public meeting address carries 128 random bits so it cannot be guessed.
+  const jitsiRoomName = `VnuchokFamilyCare_${crypto.randomBytes(16).toString('hex')}`;
   const room: StoredVideoRoom = {
-    id: `vroom_${Date.now()}`,
+    id: `vroom_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`,
     roomCode,
     title: cleanTitle,
-    hostUsername:
-      sessionUser?.username ||
-      sanitizeText(String(hostName || 'Родственник'), 50) ||
-      'Родственник',
-    hostUserId: sessionUser?.id,
+    hostUsername: sessionUser.username,
+    hostUserId: sessionUser.id,
     jitsiRoomName,
     jitsiUrl: `https://meet.jit.si/${jitsiRoomName}`,
     createdAt: Date.now(),
@@ -1932,7 +2243,7 @@ app.post('/api/family/video-rooms', (req: Request, res: Response) => {
   const all = loadVideoRooms();
   all.unshift(room);
   saveVideoRooms(all);
-  return res.json({ status: 'ok', room });
+  return res.json({ status: 'ok', room: serializeVideoRoom(room) });
 });
 
 // ----------------- Центр предложений и Обратной связи 10.0 API -----------------
@@ -1943,6 +2254,8 @@ app.get('/api/suggestions', (_req: Request, res: Response) => {
     .map((item: any) => ({
       ...item,
       ownerClientToken: undefined,
+      // Internal account ids are not published in the public list.
+      userId: undefined,
     }))
     .sort((a, b) => b.createdAt - a.createdAt);
   return res.json({ items });
@@ -1954,7 +2267,7 @@ app.get('/api/feedback-tickets/mine', (req: Request, res: Response) => {
   const all = loadSuggestions();
   const mine = all
     .filter((item: any) => {
-      if (sessionUser?.isAdmin) return true;
+      if (isAdminUser(sessionUser)) return true;
       if (sessionUser?.id && item.userId && item.userId === sessionUser.id) return true;
       if (clientToken && clientToken.length >= 8 && item.ownerClientToken === clientToken) return true;
       return false;
@@ -2040,8 +2353,29 @@ app.post('/api/suggestions/claim-admin', (req: Request, res: Response) => {
   if (!sessionUser) {
     return res.status(401).json({ error: 'unauthorized', message: 'Сначала войдите в свой аккаунт.' });
   }
+  // Allow-list mode: administrators are defined only by ADMIN_USER_IDS on the server.
+  // No code mode without a strong ADMIN_SECRET_CODE (there is no default value any more).
+  if (ADMIN_USER_IDS.size > 0 || !ADMIN_SECRET_CODE) {
+    return res.status(403).json({
+      error: 'admin_claim_disabled',
+      message: 'Получение прав администратора по коду отключено на сервере. Обратитесь к владельцу проекта.',
+    });
+  }
+  // Brute-force protection: 5 attempts per 15 minutes per account and per address.
+  const ip = clientIpOf(req);
+  const userKey = `admin-claim:user:${sessionUser.id}`;
+  const ipKey = `admin-claim:ip:${ip}`;
+  const windowMs = 15 * 60 * 1000;
+  if (rateLimiter.isBlocked(userKey, 5) || rateLimiter.isBlocked(ipKey, 5)) {
+    return res.status(429).json({
+      error: 'rate_limited',
+      message: 'Слишком много попыток. Подождите 15 минут.',
+    });
+  }
   const { code } = req.body || {};
-  if (!code || String(code).trim() !== ADMIN_SECRET_CODE) {
+  if (typeof code !== 'string' || !constantTimeEqual(code.trim(), ADMIN_SECRET_CODE)) {
+    rateLimiter.hit(userKey, 5, windowMs);
+    rateLimiter.hit(ipKey, 5, windowMs);
     platformTelemetry.authErrorsCount += 1;
     recordPlatformEvent('auth_error', 'Неудачная попытка подтверждения кода администратора', '/api/suggestions/claim-admin');
     return res.status(403).json({ error: 'invalid_admin_code', message: 'Неверный код владельца проекта.' });
@@ -2052,6 +2386,7 @@ app.post('/api/suggestions/claim-admin', (req: Request, res: Response) => {
     return res.status(404).json({ error: 'user_not_found' });
   }
   current.isAdmin = true;
+  current.adminGrantedAt = Date.now();
   saveUsers(users);
   recordPlatformEvent('system_info', `Подтверждены права администратора для пользователя ${current.username}`, '/api/suggestions/claim-admin');
   return res.json({ status: 'ok', user: serializePublicUser(current) });
@@ -2059,7 +2394,7 @@ app.post('/api/suggestions/claim-admin', (req: Request, res: Response) => {
 
 app.patch('/api/suggestions/:id', (req: Request, res: Response) => {
   const sessionUser = getSessionUser(req);
-  if (!sessionUser || !sessionUser.isAdmin) {
+  if (!sessionUser || !isAdminUser(sessionUser)) {
     return res.status(403).json({
       error: 'forbidden',
       message: 'Доступ запрещён: требуется подтверждённая роль администратора на сервере.',
@@ -2084,7 +2419,7 @@ app.patch('/api/suggestions/:id', (req: Request, res: Response) => {
 
 app.delete('/api/suggestions/:id', (req: Request, res: Response) => {
   const sessionUser = getSessionUser(req);
-  if (!sessionUser || !sessionUser.isAdmin) {
+  if (!sessionUser || !isAdminUser(sessionUser)) {
     return res.status(403).json({
       error: 'forbidden',
       message: 'Доступ запрещён: требуется подтверждённая роль администратора на сервере.',
@@ -2098,6 +2433,9 @@ app.delete('/api/suggestions/:id', (req: Request, res: Response) => {
 
 // ----------------- Stage 10: Client Error Reporting & Protected Admin Status API -----------------
 app.post('/api/telemetry/client-error', (req: Request, res: Response) => {
+  if (!checkRateLimit(`telemetry:${clientIpOf(req)}`, 30, 60000)) {
+    return res.status(429).json({ error: 'rate_limited' });
+  }
   const { message, pageUrl } = req.body || {};
   platformTelemetry.clientErrorsCount += 1;
   recordPlatformEvent(
@@ -2111,7 +2449,7 @@ app.post('/api/telemetry/client-error', (req: Request, res: Response) => {
 app.get('/api/admin/status', (req: Request, res: Response) => {
   const sessionUser = getSessionUser(req);
   // Strictly enforce server-side admin role verification
-  if (!sessionUser || !sessionUser.isAdmin) {
+  if (!sessionUser || !isAdminUser(sessionUser)) {
     return res.status(403).json({
       error: 'forbidden',
       message: 'Доступ к Центру состояния платформы разрешён только администраторам, подтверждённым на сервере.',
@@ -2158,6 +2496,14 @@ app.get('/api/admin/status', (req: Request, res: Response) => {
       feedbackTicketsCount: suggestions.length,
       familyLinksCount: familyLinks.length,
       recentEvents: platformTelemetry.recentEvents.slice(0, 20),
+      // Security configuration state (statuses only, never values)
+      securityConfig: {
+        sessionSecret: sessionSecretCheck.status,
+        accountRecoveryTokens: RECOVERY_KEY ? 'enabled' : 'disabled',
+        adminMode: ADMIN_USER_IDS.size > 0 ? 'allowlist' : ADMIN_SECRET_CODE ? 'code' : 'disabled',
+      },
+      accountRecovery: { ...recoveryStats },
+      accountsRecovered: Object.values(users).filter((u) => u.recoveredAt).length,
     },
   });
 });
@@ -2181,19 +2527,40 @@ app.post('/api/chat/conversations', (req: Request, res: Response) => {
     return res.status(401).json({ error: 'unauthorized' });
   }
 
-  const { id, title, messages } = req.body;
-  if (!id || !Array.isArray(messages)) {
+  if (!checkRateLimit(`convo-save:${user.id}`, 60, 60000)) {
+    return res.status(429).json({ error: 'rate_limited' });
+  }
+  const { id, title, messages } = req.body || {};
+  if (typeof id !== 'string' || !id || id.length > 120 || !Array.isArray(messages)) {
     return res.status(400).json({ error: 'invalid_data' });
+  }
+  // Keep only well-formed messages; bound text length and overall size.
+  const cleanMessages = messages
+    .slice(-50)
+    .filter(
+      (m: any) =>
+        isPlainObject(m) && (m.role === 'user' || m.role === 'bot') && typeof m.text === 'string'
+    )
+    .map((m: any) => ({ ...m, text: m.text.slice(0, 8000) }));
+  if (jsonSize(cleanMessages) > 256 * 1024) {
+    return res.status(413).json({ error: 'payload_too_large' });
   }
 
   const convos = loadConversations();
+  // Ownership: only a conversation with the same id AND the same owner is replaced.
   const existingIdx = convos.findIndex((c) => c.id === id && c.userId === user.id);
 
+  const rawTitle =
+    typeof title === 'string' && title.trim()
+      ? title
+      : typeof cleanMessages[0]?.text === 'string'
+        ? cleanMessages[0].text
+        : 'Разговор с Винни';
   const convoEntry: StoredConversation = {
     id,
     userId: user.id,
-    title: (title || messages[0]?.text || 'Разговор с Винни').slice(0, 50),
-    messages: messages.slice(-50),
+    title: rawTitle.slice(0, 50),
+    messages: cleanMessages,
     updatedAt: Date.now(),
   };
 
@@ -2518,8 +2885,10 @@ async function startServer() {
 </html>`);
   });
 
-  // Preload news cache
-  refreshNewsFeeds().catch((err) => console.error('Initial news fetch error:', err));
+  // Preload news cache (can be disabled for isolated test runs)
+  if (process.env.VNUCHOK_DISABLE_NEWS_PRELOAD !== '1') {
+    refreshNewsFeeds().catch((err) => console.error('Initial news fetch error:', err));
+  }
 
   app.listen(PORT, '0.0.0.0', () => {
     console.log(`Server running on port ${PORT} (prod=${isProd})`);

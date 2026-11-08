@@ -136,6 +136,14 @@ export const FamilyCircleView: React.FC<FamilyCircleViewProps> = ({
         type: 'ok',
         text: `Создана комната видеовстречи «${res.room.title}» (код: ${res.room.roomCode}). Скопируйте ссылку для родных!`,
       });
+    } else {
+      setStatusMsg({
+        type: 'err',
+        text:
+          res.error === 'unauthorized'
+            ? 'Войдите в аккаунт, чтобы создать семейную видеовстречу. Комнаты видят только участники вашей семьи.'
+            : res.message || 'Не удалось создать комнату видеовстречи. Попробуйте ещё раз чуть позже.',
+      });
     }
   };
 

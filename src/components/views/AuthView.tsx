@@ -23,7 +23,7 @@ interface AuthViewProps {
 }
 
 export const AuthView: React.FC<AuthViewProps> = ({ onSuccess, initialMode = 'login' }) => {
-  const { login, verifyLogin2FA, register } = useAuth();
+  const { login, verifyLogin2FA, register, restoreAccount, finishPendingLogin } = useAuth();
   const { playClickSound } = useSettings();
 
   const [mode, setMode] = useState<'login' | 'register'>(() => {
@@ -53,6 +53,32 @@ export const AuthView: React.FC<AuthViewProps> = ({ onSuccess, initialMode = 'lo
   // 2FA Step state
   const [twoFactorToken, setTwoFactorToken] = useState<string | null>(null);
   const [twoFactorCode, setTwoFactorCode] = useState('');
+  // Backup codes issued automatically after the last ones were used (shown once)
+  const [issuedBackupCodes, setIssuedBackupCodes] = useState<string[] | null>(null);
+
+  const handleRestoreAccount = async () => {
+    playClickSound();
+    const cleanUsername = username.trim();
+    if (!cleanUsername || !password) {
+      setError('Введите имя и пароль, которыми вы пользовались раньше.');
+      return;
+    }
+    setLoading(true);
+    const res = await restoreAccount(cleanUsername, password);
+    setLoading(false);
+    if (res.success) {
+      onSuccess();
+      return;
+    }
+    setErrorCode(res.error || 'restore_failed');
+    if (res.error === 'username_taken') {
+      setError('Это имя уже занято на сервере. Попробуйте войти ещё раз или выберите другое имя.');
+    } else if (res.error === 'weak_password') {
+      setError('Пароль должен содержать не менее 6 символов.');
+    } else {
+      setError('Не удалось восстановить аккаунт. Попробуйте ещё раз чуть позже.');
+    }
+  };
 
   const switchMode = (nextMode: 'login' | 'register') => {
     playClickSound();
@@ -91,8 +117,14 @@ export const AuthView: React.FC<AuthViewProps> = ({ onSuccess, initialMode = 'lo
       if (res.success) {
         onSuccess();
       } else {
-        setErrorCode(res.error || 'login_failed');
-        if (res.error === 'user_not_found') {
+        setErrorCode(
+          res.error === 'user_not_found' && res.canRestore ? 'user_not_found_restorable' : res.error || 'login_failed'
+        );
+        if (res.error === 'user_not_found' && res.canRestore) {
+          setError(
+            'Вы уже входили под этим именем с этого устройства, но сервер не нашёл аккаунт. Его можно восстановить с тем же именем и паролем — нажмите кнопку ниже.'
+          );
+        } else if (res.error === 'user_not_found') {
           setError(
             'Аккаунт с таким именем не найден. Проверьте правильность написания имени или создайте новый аккаунт.'
           );
@@ -141,6 +173,10 @@ export const AuthView: React.FC<AuthViewProps> = ({ onSuccess, initialMode = 'lo
     setLoading(false);
 
     if (res.success) {
+      if (res.newBackupCodes && res.newBackupCodes.length > 0) {
+        setIssuedBackupCodes(res.newBackupCodes);
+        return;
+      }
       onSuccess();
     } else {
       if (res.error === 'challenge_expired') {
@@ -153,6 +189,47 @@ export const AuthView: React.FC<AuthViewProps> = ({ onSuccess, initialMode = 'lo
       }
     }
   };
+
+  if (issuedBackupCodes) {
+    return (
+      <div className="max-w-lg mx-auto space-y-6 animate-in fade-in pb-12 pt-2">
+        <div className="p-6 sm:p-8 bg-white dark:bg-[#0B1936] border-2 border-amber-400/70 dark:border-amber-700 rounded-3xl shadow-xl space-y-5">
+          <div className="text-center space-y-2">
+            <h1 className="text-2xl sm:text-3xl font-black text-slate-900 dark:text-slate-100 tracking-tight">
+              Запишите новые резервные коды
+            </h1>
+            <p className="text-base text-slate-700 dark:text-slate-300 leading-relaxed">
+              Каждый резервный код работает только один раз. Старые коды почти закончились, поэтому мы выдали новые.
+              Перепишите их в блокнот и храните вместе с паролем. Больше они показаны не будут.
+            </p>
+          </div>
+          <div className="grid grid-cols-2 gap-3" aria-label="Новые резервные коды">
+            {issuedBackupCodes.map((code) => (
+              <div
+                key={code}
+                className="p-3 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-700 font-mono text-xl font-black text-center text-slate-900 dark:text-amber-100 tracking-widest"
+              >
+                {code}
+              </div>
+            ))}
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              playClickSound();
+              finishPendingLogin();
+              setIssuedBackupCodes(null);
+              onSuccess();
+            }}
+            className="w-full py-4 px-5 rounded-2xl bg-sky-600 hover:bg-sky-500 text-white font-black text-base flex items-center justify-center gap-2 cursor-pointer"
+          >
+            <CheckCircle2 className="w-5 h-5" />
+            <span>Я записал(а) коды, продолжить</span>
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   if (twoFactorToken) {
     return (
@@ -316,6 +393,19 @@ export const AuthView: React.FC<AuthViewProps> = ({ onSuccess, initialMode = 'lo
               >
                 <LogIn className="w-4 h-4" />
                 <span>Войти с именем «{username.trim()}»</span>
+                <ArrowRight className="w-4 h-4" />
+              </button>
+            )}
+
+            {errorCode === 'user_not_found_restorable' && mode === 'login' && (
+              <button
+                type="button"
+                onClick={handleRestoreAccount}
+                disabled={loading}
+                className="w-full py-2.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white font-black text-xs sm:text-sm flex items-center justify-center gap-2 cursor-pointer transition-all"
+              >
+                <ShieldCheck className="w-4 h-4" />
+                <span>Восстановить аккаунт «{username.trim()}»</span>
                 <ArrowRight className="w-4 h-4" />
               </button>
             )}

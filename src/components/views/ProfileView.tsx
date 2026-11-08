@@ -48,6 +48,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
     setup2FA,
     enable2FA,
     disable2FA,
+    regenerateBackupCodes,
     get2FAInfo,
     syncProfile,
   } = useAuth();
@@ -77,8 +78,14 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   const [twoFaLoading, setTwoFaLoading] = useState(false);
   const [twoFaError, setTwoFaError] = useState<string | null>(null);
   const [twoFaSuccessMsg, setTwoFaSuccessMsg] = useState<string | null>(null);
+  // Freshly issued backup codes (shown only right after enabling or regenerating)
   const [savedBackupCodes, setSavedBackupCodes] = useState<string[]>([]);
   const [showBackupCodes, setShowBackupCodes] = useState(false);
+  const [backupCodesRemaining, setBackupCodesRemaining] = useState<number | null>(null);
+  // Identity confirmation for sensitive 2FA actions (password + code)
+  const [reauthAction, setReauthAction] = useState<'disable' | 'regenerate' | null>(null);
+  const [reauthPassword, setReauthPassword] = useState('');
+  const [reauthCode, setReauthCode] = useState('');
   const [copiedSecret, setCopiedSecret] = useState(false);
   const [settingsSavedFlash, setSettingsSavedFlash] = useState(false);
   const [eventTriggerKey, setEventTriggerKey] = useState(0);
@@ -92,8 +99,8 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   useEffect(() => {
     if (user?.twoFactorEnabled) {
       get2FAInfo().then((info) => {
-        if (info?.backupCodes) {
-          setSavedBackupCodes(info.backupCodes);
+        if (typeof info?.backupCodesRemaining === 'number') {
+          setBackupCodesRemaining(info.backupCodesRemaining);
         }
       });
     }
@@ -213,20 +220,59 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
     }
   };
 
-  const handleDisable2FA = async () => {
+  const openReauth = (action: 'disable' | 'regenerate') => {
     playClickSound();
     setTwoFaError(null);
     setTwoFaSuccessMsg(null);
-    setTwoFaLoading(true);
-    const res = await disable2FA();
-    setTwoFaLoading(false);
-    if (res.success) {
-      setSetupData(null);
-      setShowBackupCodes(false);
-      setTwoFaSuccessMsg('Двухфакторная защита отключена. Вход снова выполняется только по паролю.');
-    } else {
-      setTwoFaError('Не удалось отключить двухфакторную защиту.');
+    setReauthPassword('');
+    setReauthCode('');
+    setReauthAction(action);
+  };
+
+  const describeReauthError = (error?: string) => {
+    if (error === 'wrong_password') return 'Неверный пароль. Проверьте раскладку клавиатуры.';
+    if (error === 'invalid_2fa_code') return 'Неверный код. Введите 6 цифр из приложения защиты или неиспользованный резервный код.';
+    if (error === 'rate_limited') return 'Слишком много попыток. Подождите 15 минут.';
+    return 'Не удалось подтвердить личность. Введите пароль и 6-значный код.';
+  };
+
+  const handleReauthSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    playClickSound();
+    setTwoFaError(null);
+    const code = reauthCode.replace(/\D/g, '');
+    if (!reauthPassword || code.length !== 6) {
+      setTwoFaError('Введите пароль и 6 цифр кода.');
+      return;
     }
+    setTwoFaLoading(true);
+    if (reauthAction === 'disable') {
+      const res = await disable2FA(reauthPassword, code);
+      setTwoFaLoading(false);
+      if (res.success) {
+        setSetupData(null);
+        setShowBackupCodes(false);
+        setSavedBackupCodes([]);
+        setReauthAction(null);
+        setTwoFaSuccessMsg('Двухфакторная защита отключена. Вход снова выполняется только по паролю.');
+      } else {
+        setTwoFaError(describeReauthError(res.error));
+      }
+    } else if (reauthAction === 'regenerate') {
+      const res = await regenerateBackupCodes(reauthPassword, code);
+      setTwoFaLoading(false);
+      if (res.success && res.backupCodes) {
+        setSavedBackupCodes(res.backupCodes);
+        setBackupCodesRemaining(res.backupCodes.length);
+        setShowBackupCodes(true);
+        setReauthAction(null);
+        setTwoFaSuccessMsg('Готово! Перепишите новые резервные коды. Старые коды больше не действуют.');
+      } else {
+        setTwoFaError(describeReauthError(res.error));
+      }
+    }
+    setReauthPassword('');
+    setReauthCode('');
   };
 
   const handleCopySecret = async (secret: string) => {
@@ -867,10 +913,17 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
 
             {user.twoFactorEnabled && (
               <div className="space-y-3">
+                {typeof backupCodesRemaining === 'number' && savedBackupCodes.length === 0 && (
+                  <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 text-sm font-bold text-slate-700 dark:text-slate-200">
+                    Осталось неиспользованных резервных кодов: {backupCodesRemaining}. Каждый код действует один раз.
+                    {backupCodesRemaining <= 2 && ' Рекомендуем создать новые коды.'}
+                  </div>
+                )}
+
                 {showBackupCodes && savedBackupCodes.length > 0 && (
                   <div className="p-3.5 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 space-y-2">
                     <div className="text-xs font-extrabold text-amber-900 dark:text-amber-200">
-                      Ваши резервные 6-значные коды для входа:
+                      Ваши новые резервные 6-значные коды (каждый — на один вход; после закрытия страницы они больше не будут показаны):
                     </div>
                     <div className="grid grid-cols-2 gap-2">
                       {savedBackupCodes.map((code) => (
@@ -885,26 +938,94 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                   </div>
                 )}
 
-                <div className="flex flex-col sm:flex-row gap-2">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      playClickSound();
-                      setShowBackupCodes(!showBackupCodes);
-                    }}
-                    className="flex-1 py-3 px-4 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-200 font-bold text-xs cursor-pointer"
+                {reauthAction && (
+                  <form
+                    onSubmit={handleReauthSubmit}
+                    className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/70 border border-sky-300 dark:border-sky-800 space-y-3"
                   >
-                    {showBackupCodes ? 'Скрыть резервные коды' : 'Показать резервные коды'}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleDisable2FA}
-                    disabled={twoFaLoading}
-                    className="py-3 px-4 rounded-xl bg-amber-50 dark:bg-amber-950/40 hover:bg-amber-100 text-amber-800 dark:text-amber-300 font-bold text-xs cursor-pointer"
-                  >
-                    {twoFaLoading ? 'Отключение...' : 'Отключить 2FA'}
-                  </button>
-                </div>
+                    <div className="text-sm font-extrabold text-slate-900 dark:text-slate-100">
+                      {reauthAction === 'disable'
+                        ? 'Подтвердите, что это вы, чтобы отключить двухфакторную защиту'
+                        : 'Подтвердите, что это вы, чтобы получить новые резервные коды'}
+                    </div>
+                    <label htmlFor="reauth-password-input" className="text-xs font-bold text-slate-700 dark:text-slate-300 block">
+                      Ваш пароль
+                    </label>
+                    <input
+                      id="reauth-password-input"
+                      type="password"
+                      autoComplete="current-password"
+                      value={reauthPassword}
+                      onChange={(e) => setReauthPassword(e.target.value)}
+                      className="w-full py-3 px-4 rounded-xl bg-white dark:bg-slate-900 border-2 border-slate-300 dark:border-slate-700 text-base text-slate-900 dark:text-white"
+                      required
+                    />
+                    <label htmlFor="reauth-code-input" className="text-xs font-bold text-slate-700 dark:text-slate-300 block">
+                      6-значный код из приложения защиты или резервный код
+                    </label>
+                    <input
+                      id="reauth-code-input"
+                      type="text"
+                      inputMode="numeric"
+                      autoComplete="one-time-code"
+                      maxLength={6}
+                      value={reauthCode}
+                      onChange={(e) => setReauthCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                      placeholder="000000"
+                      className="w-full py-3 px-4 rounded-xl bg-white dark:bg-slate-900 border-2 border-slate-300 dark:border-slate-700 text-2xl font-black tracking-[0.3em] text-center text-slate-900 dark:text-white"
+                      required
+                    />
+                    <div className="flex flex-col sm:flex-row gap-2">
+                      <button
+                        type="submit"
+                        disabled={twoFaLoading}
+                        className="flex-1 py-3 px-4 rounded-xl bg-sky-600 hover:bg-sky-700 disabled:opacity-50 text-white font-black text-sm cursor-pointer"
+                      >
+                        {twoFaLoading ? 'Проверяем...' : reauthAction === 'disable' ? 'Отключить 2FA' : 'Создать новые коды'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setReauthAction(null)}
+                        className="py-3 px-4 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 font-bold text-sm cursor-pointer"
+                      >
+                        Отмена
+                      </button>
+                    </div>
+                  </form>
+                )}
+
+                {!reauthAction && (
+                  <div className="flex flex-col sm:flex-row gap-2">
+                    {savedBackupCodes.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          playClickSound();
+                          setShowBackupCodes(!showBackupCodes);
+                        }}
+                        className="flex-1 py-3 px-4 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-200 font-bold text-xs cursor-pointer"
+                      >
+                        {showBackupCodes ? 'Скрыть резервные коды' : 'Показать резервные коды'}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => openReauth('regenerate')}
+                      disabled={twoFaLoading}
+                      className="flex-1 py-3 px-4 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-200 font-bold text-xs cursor-pointer"
+                    >
+                      Новые резервные коды
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => openReauth('disable')}
+                      disabled={twoFaLoading}
+                      className="py-3 px-4 rounded-xl bg-amber-50 dark:bg-amber-950/40 hover:bg-amber-100 text-amber-800 dark:text-amber-300 font-bold text-xs cursor-pointer"
+                    >
+                      Отключить 2FA
+                    </button>
+                  </div>
+                )}
               </div>
             )}
 
