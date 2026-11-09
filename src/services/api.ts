@@ -10,6 +10,7 @@ import {
   type VinniDetailMode,
 } from '../utils/ecosystem6';
 import { normalizeUsernameLookup } from '../utils/authValidator';
+import { HEALTH_DIARY_CONSENT_VERSION } from '../utils/healthDiary';
 
 export interface ChatResponse {
   answer?: string;
@@ -811,8 +812,14 @@ export const api = {
     }
   },
 
-  // Дневник здоровья: копия в аккаунте только по согласию пользователя
-  async getHealthDiary(): Promise<{ stored: boolean; data: { bloodPressure: any[]; medications: any[] } | null; updatedAt: number | null } | null> {
+  // Дневник здоровья: копия в аккаунте только по согласию, которое фиксируется на сервере
+  async getHealthDiary(): Promise<{
+    consent: boolean;
+    consentAt: number | null;
+    stored: boolean;
+    data: { bloodPressure: any[]; medications: any[] } | null;
+    updatedAt: number | null;
+  } | null> {
     try {
       const res = await fetch(`${API_BASE}/api/health-diary`, { headers: getHeaders(false) });
       if (!res.ok) return null;
@@ -822,12 +829,26 @@ export const api = {
     }
   },
 
+  /** Records the consent on the server (the only thing that allows the copy to be stored). */
+  async grantHealthDiaryConsent(): Promise<boolean> {
+    try {
+      const res = await fetch(`${API_BASE}/api/health-diary/consent`, {
+        method: 'POST',
+        headers: getHeaders(true),
+        body: JSON.stringify({ version: HEALTH_DIARY_CONSENT_VERSION }),
+      });
+      return res.ok;
+    } catch {
+      return false;
+    }
+  },
+
   async saveHealthDiary(bloodPressure: any[], medications: any[]): Promise<{ ok: boolean; error?: string }> {
     try {
       const res = await fetch(`${API_BASE}/api/health-diary`, {
         method: 'PUT',
         headers: getHeaders(true),
-        body: JSON.stringify({ consent: true, bloodPressure, medications }),
+        body: JSON.stringify({ bloodPressure, medications }),
       });
       if (!res.ok) {
         const data = await res.json().catch(() => ({}));
@@ -839,6 +860,7 @@ export const api = {
     }
   },
 
+  /** Withdraws the consent: the copy is deleted on the server and cannot be re-created by any device. */
   async deleteHealthDiary(): Promise<boolean> {
     try {
       const res = await fetch(`${API_BASE}/api/health-diary`, { method: 'DELETE', headers: getHeaders(false) });
