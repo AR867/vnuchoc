@@ -11,6 +11,10 @@
  *   npm run backup -- restore <name> --confirm-restore-into-empty-store
  *                                           restore into the configured store (must be EMPTY)
  *
+ * test-restore and restore apply the DELETION LEDGER kept next to the backups: accounts that were deleted
+ * after the backup was taken are cut out (together with their data) and stay refused. The explicit flag
+ * --skip-deletion-ledger bypasses this (only if the ledger belongs to a different service).
+ *
  * Configuration: see server/backup/config.ts (BACKUP_ENCRYPTION_KEY, BACKUP_TARGET, …) and the
  * storage variables (STORAGE_BACKEND, DATABASE_URL / VNUCHOK_DATA_DIR).
  * Output contains counts only — no personal data.
@@ -21,7 +25,7 @@ import dotenv from 'dotenv';
 import { openStoreFromEnv } from '../server/storage/index.ts';
 import { PostgresStore } from '../server/storage/postgresStore.ts';
 import { loadBackupConfig } from '../server/backup/config.ts';
-import { createBackup, restoreBackup, testRestore, verifyBackup } from '../server/backup/runner.ts';
+import { createBackup, loadSnapshotForRestore, restoreBackup, testRestore, verifyBackup } from '../server/backup/runner.ts';
 import { backupTimestampOf } from '../server/backup/format.ts';
 
 dotenv.config({ quiet: true });
@@ -52,21 +56,25 @@ async function main() {
       console.info(JSON.stringify(list, null, 2));
     } else if (cmd === 'verify' || cmd === 'test-restore' || cmd === 'restore') {
       if (!name) throw new Error('Укажите имя копии (см. list).');
-      const v = await verifyBackup(cfg.destination, name, cfg.key);
+      const prepared = await loadSnapshotForRestore(cfg.destination, cfg.key, name, {
+        skipLedger: cmd === 'verify' || process.argv.includes('--skip-deletion-ledger'),
+      });
+      const v = prepared.verify;
       const base = { name, createdAt: v.manifest.createdAt, source: v.manifest.source, counts: v.validation.counts, checksumFile: v.checksumFileMatches, problems: v.validation.problems };
+      const ledger = { entries: prepared.ledgerEntries, removedFromSnapshot: prepared.removedByLedger };
       if (cmd === 'verify') {
         console.info(JSON.stringify({ ...base, ok: v.validation.ok }, null, 2));
         process.exitCode = v.validation.ok ? 0 : 1;
       } else if (cmd === 'test-restore') {
-        const r = await testRestore(v.snapshot, { pgStore: store instanceof PostgresStore ? store : undefined });
-        console.info(JSON.stringify({ ...base, testRestore: r }, null, 2));
+        const r = await testRestore(prepared.snapshot, { pgStore: store instanceof PostgresStore ? store : undefined });
+        console.info(JSON.stringify({ ...base, deletionLedger: ledger, testRestore: r }, null, 2));
         process.exitCode = r.ok ? 0 : 1;
       } else {
         if (!process.argv.includes('--confirm-restore-into-empty-store')) {
           throw new Error('Для восстановления добавьте флаг --confirm-restore-into-empty-store (хранилище должно быть пустым).');
         }
-        const r = await restoreBackup(store, v.snapshot);
-        console.info(JSON.stringify({ ...base, restored: r.report.imported, skipped: r.report.skipped, comparison: r.comparison }, null, 2));
+        const r = await restoreBackup(store, prepared.snapshot);
+        console.info(JSON.stringify({ ...base, deletionLedger: ledger, restored: r.report.imported, skipped: r.report.skipped, comparison: r.comparison }, null, 2));
         process.exitCode = r.comparison.ok ? 0 : 1;
       }
     } else {

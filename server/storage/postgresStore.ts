@@ -160,6 +160,14 @@ export class PostgresStore implements Store {
         `INSERT INTO ${this.t('account_tombstones')} (id_hash, deleted_at) VALUES ($1, $2) ON CONFLICT (id_hash) DO NOTHING`,
         [tombstoneHash, Date.now()]
       );
+      // The migration quarantine keeps whole records for manual review: those that belong to the deleted
+      // account (a conflicting copy of the account, its conversations, family links, rooms, diary) go too.
+      await c.query(
+        `DELETE FROM ${this.t('migration_quarantine')}
+          WHERE raw->>'id' = $1 OR raw->>'userId' = $1 OR raw->>'primaryUserId' = $1
+             OR raw->>'helperUserId' = $1 OR raw->>'hostUserId' = $1`,
+        [id]
+      );
     });
   }
 

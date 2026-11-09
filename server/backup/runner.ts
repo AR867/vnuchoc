@@ -13,6 +13,7 @@ import { PostgresStore } from '../storage/postgresStore.ts';
 import { migrate, quoteIdent } from '../storage/migrator.ts';
 import type { BackupDestination } from './destinations.ts';
 import { detectDataDrop, planRetention, type DataDropReason } from './retention.ts';
+import { appendToDeletionLedger, readDeletionLedger } from './ledger.ts';
 import type { BackupObject } from './destinations.ts';
 import {
   BackupError,
@@ -123,6 +124,15 @@ export async function createBackup(
     throw err;
   }
 
+  // Keep the deletion ledger (outside the database) up to date, so that restoring an older copy can never
+  // bring back an account that was deleted later (audit H3). A failure is reported but does not fail the backup.
+  const extraWarnings: string[] = [];
+  try {
+    await appendToDeletionLedger(dest, key, snapshot.tombstones, opts.now ?? Date.now());
+  } catch {
+    extraWarnings.push('deletion_ledger_sync_failed');
+  }
+
   // Rotation. Good copies are rotated only after a new GOOD copy was verified above; a suspect copy
   // never causes a good copy to be removed. Suspect copies are rotated among themselves.
   const plan = planRetention(await dest.list(), {
@@ -150,7 +160,7 @@ export async function createBackup(
     size: file.length,
     sha256: digest,
     counts,
-    warnings: pre.problems,
+    warnings: [...pre.problems, ...extraWarnings],
     removedOld: [...removedGood, ...removedSuspect],
     removedGood,
     removedSuspect,
@@ -255,6 +265,78 @@ export async function testRestore(snapshot: StoreSnapshot, opts: { pgStore?: Pos
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+}
+
+export interface RestorePreparation {
+  verify: VerifyResult;
+  /** The snapshot with everything that belonged to deleted accounts removed (audit H3). */
+  snapshot: StoreSnapshot;
+  ledgerEntries: number;
+  removedByLedger: Record<string, number>;
+}
+
+/**
+ * Cuts the accounts listed in the deletion ledger — and everything that belonged to them — out of a snapshot,
+ * and carries their tombstones into it, so that the restored database also keeps refusing them.
+ */
+export function applyDeletionLedger(
+  snapshot: StoreSnapshot,
+  deleted: Map<string, number>
+): { snapshot: StoreSnapshot; removed: Record<string, number> } {
+  const isDeleted = (id: unknown) => typeof id === 'string' && deleted.has(sha256Hex(id)) ;
+  const goneIds = new Set(snapshot.users.filter((u) => isDeleted(u.id)).map((u) => u.id));
+  const removed = { users: 0, sessions: 0, conversations: 0, familyLinks: 0, videoRooms: 0, healthDiaries: 0, suggestionsUnlinked: 0 };
+  const keep = <T,>(list: T[], gone: (x: T) => boolean, counter: keyof typeof removed) =>
+    list.filter((x) => {
+      if (gone(x)) {
+        removed[counter]++;
+        return false;
+      }
+      return true;
+    });
+  const out: StoreSnapshot = {
+    ...snapshot,
+    users: keep(snapshot.users, (u) => goneIds.has(u.id), 'users'),
+    sessions: keep(snapshot.sessions, (x) => goneIds.has(x.userId), 'sessions'),
+    conversations: keep(snapshot.conversations, (x) => goneIds.has(x.userId), 'conversations'),
+    familyLinks: keep(snapshot.familyLinks, (l) => goneIds.has(l.primaryUserId) || (l.helperUserId !== undefined && goneIds.has(l.helperUserId)), 'familyLinks'),
+    videoRooms: keep(snapshot.videoRooms, (r) => r.hostUserId !== undefined && goneIds.has(r.hostUserId), 'videoRooms'),
+    healthDiaries: keep(snapshot.healthDiaries, (d) => goneIds.has(d.userId), 'healthDiaries'),
+    // Tickets are kept (as in the live database) but are no longer linked to the deleted account.
+    suggestions: snapshot.suggestions.map((t) => {
+      if (t.userId !== undefined && goneIds.has(t.userId)) {
+        removed.suggestionsUnlinked++;
+        const { userId: _gone, ...rest } = t;
+        return rest as typeof t;
+      }
+      return t;
+    }),
+    tombstones: [...snapshot.tombstones],
+  };
+  const have = new Set(out.tombstones.map((t) => t.idHash));
+  for (const [idHash, deletedAt] of deleted) {
+    if (!have.has(idHash)) out.tombstones.push({ idHash, deletedAt });
+  }
+  return { snapshot: out, removed };
+}
+
+/**
+ * Verifies a backup and prepares it for restoring: the deletion ledger kept next to the backups is applied.
+ * `skipLedger` is an explicit, deliberate bypass (for example when the ledger belongs to another service).
+ */
+export async function loadSnapshotForRestore(
+  dest: BackupDestination,
+  key: Buffer,
+  name: string,
+  opts: { skipLedger?: boolean } = {}
+): Promise<RestorePreparation> {
+  const verify = await verifyBackup(dest, name, key);
+  if (opts.skipLedger) {
+    return { verify, snapshot: verify.snapshot, ledgerEntries: 0, removedByLedger: {} };
+  }
+  const ledger = await readDeletionLedger(dest, key);
+  const applied = applyDeletionLedger(verify.snapshot, ledger);
+  return { verify, snapshot: applied.snapshot, ledgerEntries: ledger.size, removedByLedger: applied.removed };
 }
 
 /** Restores into the configured store, which must be EMPTY. Then re-reads and compares. */
