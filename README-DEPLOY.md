@@ -5,6 +5,15 @@
 > ⚠️ Данные пользователей нельзя хранить во временной файловой системе контейнера (Cloud Run и
 > `docker run` без тома теряют её при перезапуске). Используйте PostgreSQL (`STORAGE_BACKEND=postgres`)
 > или постоянный том (`VNUCHOK_DATA_DIR`).
+>
+> **В production (`NODE_ENV=production`) сервер не запустится**, если не задан `STORAGE_BACKEND`, если
+> для `json` не задан `VNUCHOK_DATA_DIR`, или если одновременно заданы `STORAGE_BACKEND=json` и
+> `DATABASE_URL`. Работать на временном хранилище можно только осознанно:
+> `VNUCHOK_ALLOW_EPHEMERAL_STORAGE=1` (данные пропадут при перезапуске; только для демонстраций).
+>
+> *Обновление существующего VPS с JSON-файлами в `./data`:* добавьте
+> `STORAGE_BACKEND=json` и `VNUCHOK_DATA_DIR=/абсолютный/путь/к/data` — имеющиеся данные принимаются
+> автоматически.
 
 ---
 
