@@ -52,6 +52,8 @@ import type {
   StoredFeedback,
 } from './server/storage/types.ts';
 import { startBackupScheduler, type BackupRunStatus } from './server/backup/scheduler.ts';
+import { HEALTH_DIARY_CONSENT_VERSION } from './src/utils/healthDiary.ts';
+import { isDemoRecordId } from './src/utils/healthDiaryStorage.ts';
 
 dotenv.config({ quiet: true });
 
@@ -437,6 +439,18 @@ const DEFAULT_SUGGESTIONS: StoredSuggestion[] = [
     createdAt: Date.now() - 86400000,
   },
 ];
+
+function positiveIntEnv(name: string, fallback: number): number {
+  const n = parseInt(process.env[name] || '', 10);
+  return Number.isFinite(n) && n > 0 ? n : fallback;
+}
+
+/** Ticket quotas (audit H1). Anonymous tickets have a separate, smaller quota. */
+const SUGGESTION_LIMITS = {
+  maxTotal: positiveIntEnv('SUGGESTIONS_MAX_TOTAL', 5000),
+  maxPerUser: positiveIntEnv('SUGGESTIONS_MAX_PER_USER', 200),
+  maxAnonymous: positiveIntEnv('SUGGESTIONS_MAX_ANONYMOUS', 300),
+};
 
 /** Suggestions as the public screen has always seen them: built-in examples while the store is empty. */
 async function listSuggestionsOrDefaults(): Promise<StoredSuggestion[]> {
@@ -1971,7 +1985,19 @@ app.post('/api/suggestions', ah(async (req: Request, res: Response) => {
 
   // The built-in examples become real rows on the first write (as the JSON format always did).
   await store.ensureSuggestionsSeeded(DEFAULT_SUGGESTIONS);
-  await store.createSuggestion(entry, 300);
+  // Quotas refuse the NEW ticket; existing tickets are never deleted to make room (audit H1).
+  const created = await store.createSuggestion(entry, SUGGESTION_LIMITS);
+  if (created.status === 'quota_exceeded') {
+    return res.status(429).json({
+      error: 'quota_exceeded',
+      message:
+        created.scope === 'anonymous'
+          ? 'Лимит анонимных обращений исчерпан. Войдите в аккаунт, чтобы отправить обращение.'
+          : created.scope === 'user'
+            ? 'Вы отправили слишком много обращений. Дождитесь ответа на предыдущие.'
+            : 'Приём обращений временно приостановлен. Попробуйте позже.',
+    });
+  }
   return res.json({ status: 'ok', item: { ...entry, ownerClientToken: undefined } });
 }));
 
@@ -2215,9 +2241,11 @@ app.delete('/api/chat/conversations', ah(async (req: Request, res: Response) => 
 }));
 
 // ----------------- Health diary (opt-in server copy) -----------------
-// The diary is kept on the device by default. A copy is stored on the server only after the
-// person turns on «Сохранять дневник в аккаунте»; it is readable only by its owner and is
-// deleted with the account or by turning the option off.
+// The diary is kept on the device by default. A copy is stored on the server only after the person
+// gives consent, and that consent is RECORDED ON THE SERVER (time + version of the consent text). A flag
+// sent by a client is never trusted (audit H7). The copy is readable only by its owner; withdrawing the
+// consent deletes the copy atomically, and no device can bring it back afterwards. Demo records
+// (bp-seed-*, med-seed-*) are not personal data and are never stored.
 const MAX_HEALTH_ENTRIES = 2000;
 
 function sanitizeHealthList(list: unknown): any[] | null {
@@ -2225,6 +2253,7 @@ function sanitizeHealthList(list: unknown): any[] | null {
   const out: any[] = [];
   for (const item of list) {
     if (!isPlainObject(item) || typeof item.id !== 'string' || item.id.length > 100) return null;
+    if (isDemoRecordId(item.id)) continue;
     out.push(item);
   }
   return out;
@@ -2235,8 +2264,44 @@ app.get('/api/health-diary', ah(async (req: Request, res: Response) => {
   if (!user) {
     return res.status(401).json({ error: 'unauthorized' });
   }
-  const record = await store.getHealthDiary(user.id);
-  return res.json({ stored: Boolean(record), data: record?.data ?? null, updatedAt: record?.updatedAt ?? null });
+  const consent = user.healthDiaryConsent;
+  const stored = await store.getHealthDiary(user.id);
+  // A consent covers only what was written AFTER it. A copy that predates the consent (stored by a version
+  // before P1.2, when the server recorded no consent) is never returned, not even after a new consent: it may
+  // hold another person's readings (audit C3). It stays untouched until the person deletes it
+  // (DELETE /api/health-diary) or their next save replaces it. `legacyCopy` lets the client offer that.
+  const record = consent && stored && stored.updatedAt >= consent.at ? stored : null;
+  return res.json({
+    consent: Boolean(consent),
+    consentAt: consent?.at ?? null,
+    consentVersion: consent?.version ?? null,
+    stored: Boolean(record),
+    legacyCopy: Boolean(stored) && !record,
+    data: record?.data ?? null,
+    updatedAt: record?.updatedAt ?? null,
+  });
+}));
+
+app.post('/api/health-diary/consent', ah(async (req: Request, res: Response) => {
+  const user = await getSessionUser(req);
+  if (!user) {
+    return res.status(401).json({ error: 'unauthorized' });
+  }
+  if (!checkRateLimit(`health-consent:${user.id}`, 20, 60 * 60 * 1000)) {
+    return res.status(429).json({ error: 'rate_limited' });
+  }
+  if (req.body?.version !== HEALTH_DIARY_CONSENT_VERSION) {
+    return res.status(400).json({
+      error: 'unknown_consent_version',
+      message: 'Текст согласия обновился. Обновите страницу и подтвердите согласие ещё раз.',
+    });
+  }
+  const granted = await store.grantHealthDiaryConsent(user.id, { at: Date.now(), version: HEALTH_DIARY_CONSENT_VERSION });
+  if (!granted) {
+    return res.status(404).json({ error: 'user_not_found' });
+  }
+  const fresh = await store.getUserById(user.id);
+  return res.json({ status: 'ok', consentAt: fresh?.healthDiaryConsent?.at ?? null });
 }));
 
 app.put('/api/health-diary', ah(async (req: Request, res: Response) => {
@@ -2247,12 +2312,9 @@ app.put('/api/health-diary', ah(async (req: Request, res: Response) => {
   if (!checkRateLimit(`health-diary:${user.id}`, 60, 60000)) {
     return res.status(429).json({ error: 'rate_limited' });
   }
-  const { consent, bloodPressure, medications } = req.body || {};
-  if (consent !== true) {
-    return res.status(400).json({ error: 'consent_required', message: 'Сохранение дневника на сервере включается только по вашему согласию.' });
-  }
-  const bp = sanitizeHealthList(bloodPressure);
-  const meds = sanitizeHealthList(medications);
+  // `consent` in the body (sent by older clients) is deliberately ignored.
+  const bp = sanitizeHealthList(req.body?.bloodPressure);
+  const meds = sanitizeHealthList(req.body?.medications);
   if (!bp || !meds) {
     return res.status(400).json({ error: 'invalid_data' });
   }
@@ -2261,17 +2323,30 @@ app.put('/api/health-diary', ah(async (req: Request, res: Response) => {
     return res.status(413).json({ error: 'payload_too_large' });
   }
   const record = { data, updatedAt: Date.now() };
-  await store.putHealthDiary(user.id, record);
+  const written = await store.putHealthDiaryWithConsent(user.id, record);
+  if (written === 'no_user') {
+    return res.status(404).json({ error: 'user_not_found' });
+  }
+  if (written === 'no_consent') {
+    return res.status(403).json({
+      error: 'consent_required',
+      message: 'Копия дневника в аккаунте выключена. Включите её и подтвердите согласие.',
+    });
+  }
   return res.json({ status: 'ok', updatedAt: record.updatedAt });
 }));
 
+// Withdraws the consent: the copy is deleted and the consent removed in one atomic step.
 app.delete('/api/health-diary', ah(async (req: Request, res: Response) => {
   const user = await getSessionUser(req);
   if (!user) {
     return res.status(401).json({ error: 'unauthorized' });
   }
-  await store.deleteHealthDiary(user.id);
-  return res.json({ status: 'deleted' });
+  const revoked = await store.revokeHealthDiaryConsent(user.id);
+  if (!revoked) {
+    return res.status(404).json({ error: 'user_not_found' });
+  }
+  return res.json({ status: 'deleted', consent: false });
 }));
 
 // ----------------- Google Play TWA Digital Asset Links -----------------

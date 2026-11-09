@@ -38,7 +38,8 @@ COPY server ./server
 COPY src ./src
 COPY public ./public
 COPY scripts ./scripts
-# Default JSON data directory (only for local use; production uses PostgreSQL or a mounted volume).
+# Default JSON data directory — TEMPORARY inside a container. With NODE_ENV=production the server refuses
+# to use it unless VNUCHOK_ALLOW_EPHEMERAL_STORAGE=1; production uses PostgreSQL or a mounted VNUCHOK_DATA_DIR.
 RUN mkdir -p /app/data && chown node:node /app/data
 USER node
 EXPOSE 3000

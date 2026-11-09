@@ -12,9 +12,14 @@ import { JsonStore } from '../storage/jsonStore.ts';
 import { PostgresStore } from '../storage/postgresStore.ts';
 import { migrate, quoteIdent } from '../storage/migrator.ts';
 import type { BackupDestination } from './destinations.ts';
+import { detectDataDrop, planRetention, type DataDropReason } from './retention.ts';
+import { appendToDeletionLedger, readDeletionLedger } from './ledger.ts';
+import type { BackupObject } from './destinations.ts';
 import {
   BackupError,
   backupFileName,
+  backupTimestampOf,
+  isSuspectBackupName,
   countSnapshot,
   decryptBackup,
   encryptBackup,
@@ -30,47 +35,138 @@ export interface CreateBackupResult {
   sha256: string;
   counts: Record<SnapshotCollection, number>;
   warnings: string[];
+  /** Everything that was rotated out (good + suspect copies). */
   removedOld: string[];
+  removedGood: string[];
+  removedSuspect: string[];
+  /** True when the data collapsed compared with the last verified good copy (audit H4). */
+  suspect: boolean;
+  suspectReason: DataDropReason | null;
+}
+
+export interface CreateBackupOptions {
+  /** How many GOOD copies to keep (minimum 1). */
+  retention?: number;
+  /** How many suspect copies to keep, separately from the good ones (default 7). */
+  suspectRetention?: number;
+  /** Confirms a deliberate mass deletion: the copy is treated as good. */
+  acceptDrop?: boolean;
+  /** Time used for the file name (tests); defaults to the time of the snapshot. */
+  now?: number;
+}
+
+/** Counts of the newest backup that can be fully verified right now, or null if there is none. */
+async function verifiedGoodBaseline(dest: BackupDestination, key: Buffer): Promise<Record<SnapshotCollection, number> | null> {
+  const candidates = newestBackups(await dest.list()).filter((o) => !isSuspectBackupName(o.name)).slice(0, 5);
+  for (const c of candidates) {
+    try {
+      const file = await dest.get(c.name);
+      const { manifest, snapshot } = decryptBackup(file, key);
+      const check = validateSnapshot(snapshot, manifest);
+      if (check.problems.some((p) => p.startsWith('count mismatch') || p.includes('checksum'))) continue;
+      return countSnapshot(snapshot);
+    } catch {
+      continue; // damaged, missing or encrypted with another key: try the previous one
+    }
+  }
+  return null;
+}
+
+function newestBackups(list: BackupObject[]): BackupObject[] {
+  const plan = planRetention(list, { retention: Number.MAX_SAFE_INTEGER, suspectRetention: Number.MAX_SAFE_INTEGER });
+  const byName = new Map(list.map((o) => [o.name, o]));
+  return [...plan.keepGood, ...plan.keepSuspect]
+    .map((n) => byName.get(n) as BackupObject)
+    .sort((a, b) => (backupTimestampOf(b.name) ?? 0) - (backupTimestampOf(a.name) ?? 0));
 }
 
 export async function createBackup(
   store: Store,
   dest: BackupDestination,
   key: Buffer,
-  opts: { retention?: number } = {}
+  opts: CreateBackupOptions = {}
 ): Promise<CreateBackupResult> {
   const snapshot = await store.exportSnapshot();
   // A live store with inconsistencies is still backed up as-is; problems are reported.
   const pre = validateSnapshot(snapshot);
+  const counts = countSnapshot(snapshot);
+
+  // Compare with the newest VERIFIED good copy: a collapse of the data must never look like a normal copy.
+  let suspectReason: DataDropReason | null = null;
+  if (!opts.acceptDrop) {
+    const baseline = await verifiedGoodBaseline(dest, key);
+    if (baseline) suspectReason = detectDataDrop(baseline, counts);
+  }
+  const suspect = suspectReason !== null;
+
   const file = encryptBackup(snapshot, key);
   const digest = sha256Hex(file);
-  const name = backupFileName(new Date(snapshot.createdAt));
+  const name = backupFileName(new Date(opts.now ?? snapshot.createdAt), { suspect });
   await dest.put(name, file);
   await dest.put(`${name}.sha256`, Buffer.from(`${digest}  ${name}\n`, 'utf8'));
 
   // Verify what was actually stored: checksum, decryption, manifest and counts.
-  const readBack = await dest.get(name);
-  if (sha256Hex(readBack) !== digest) {
-    throw new BackupError('verify_failed', 'Записанная копия не совпадает с созданной (контрольная сумма).');
-  }
-  const { manifest, snapshot: back } = decryptBackup(readBack, key);
-  const post = validateSnapshot(back, manifest);
-  const manifestProblems = post.problems.filter((p) => p.startsWith('count mismatch') || p.includes('checksum'));
-  if (manifestProblems.length) {
-    throw new BackupError('verify_failed', `Проверка записанной копии не пройдена: ${manifestProblems.join('; ')}`);
+  // A copy that fails is removed, so it can never be mistaken for a good one later.
+  try {
+    const readBack = await dest.get(name);
+    if (sha256Hex(readBack) !== digest) {
+      throw new BackupError('verify_failed', 'Записанная копия не совпадает с созданной (контрольная сумма).');
+    }
+    const { manifest, snapshot: back } = decryptBackup(readBack, key);
+    const post = validateSnapshot(back, manifest);
+    const manifestProblems = post.problems.filter((p) => p.startsWith('count mismatch') || p.includes('checksum'));
+    if (manifestProblems.length) {
+      throw new BackupError('verify_failed', `Проверка записанной копии не пройдена: ${manifestProblems.join('; ')}`);
+    }
+  } catch (err) {
+    await dest.remove(name).catch(() => {});
+    await dest.remove(`${name}.sha256`).catch(() => {});
+    throw err;
   }
 
-  const removedOld: string[] = [];
-  const retention = opts.retention ?? 30;
-  if (retention > 0) {
-    const all = (await dest.list()).filter((o) => o.name.endsWith('.vnbk')).sort((a, b) => (a.name < b.name ? 1 : -1));
-    for (const old of all.slice(retention)) {
-      await dest.remove(old.name);
-      await dest.remove(`${old.name}.sha256`).catch(() => {});
-      removedOld.push(old.name);
+  // Keep the deletion ledger (outside the database) up to date, so that restoring an older copy can never
+  // bring back an account that was deleted later (audit H3). A failure is reported but does not fail the backup.
+  const extraWarnings: string[] = [];
+  try {
+    await appendToDeletionLedger(dest, key, snapshot.tombstones, opts.now ?? Date.now());
+  } catch {
+    extraWarnings.push('deletion_ledger_sync_failed');
+  }
+
+  // Rotation. Good copies are rotated only after a new GOOD copy was verified above; a suspect copy
+  // never causes a good copy to be removed. Suspect copies are rotated among themselves.
+  const plan = planRetention(await dest.list(), {
+    retention: opts.retention ?? 30,
+    suspectRetention: opts.suspectRetention ?? 7,
+  });
+  const removedGood: string[] = [];
+  const removedSuspect: string[] = [];
+  const drop = async (n: string) => {
+    await dest.remove(n);
+    await dest.remove(`${n}.sha256`).catch(() => {});
+  };
+  if (!suspect) {
+    for (const n of plan.deleteGood) {
+      await drop(n);
+      removedGood.push(n);
     }
   }
-  return { name, size: file.length, sha256: digest, counts: countSnapshot(snapshot), warnings: pre.problems, removedOld };
+  for (const n of plan.deleteSuspect) {
+    await drop(n);
+    removedSuspect.push(n);
+  }
+  return {
+    name,
+    size: file.length,
+    sha256: digest,
+    counts,
+    warnings: [...pre.problems, ...extraWarnings],
+    removedOld: [...removedGood, ...removedSuspect],
+    removedGood,
+    removedSuspect,
+    suspect,
+    suspectReason,
+  };
 }
 
 export interface VerifyResult {
@@ -169,6 +265,78 @@ export async function testRestore(snapshot: StoreSnapshot, opts: { pgStore?: Pos
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+}
+
+export interface RestorePreparation {
+  verify: VerifyResult;
+  /** The snapshot with everything that belonged to deleted accounts removed (audit H3). */
+  snapshot: StoreSnapshot;
+  ledgerEntries: number;
+  removedByLedger: Record<string, number>;
+}
+
+/**
+ * Cuts the accounts listed in the deletion ledger — and everything that belonged to them — out of a snapshot,
+ * and carries their tombstones into it, so that the restored database also keeps refusing them.
+ */
+export function applyDeletionLedger(
+  snapshot: StoreSnapshot,
+  deleted: Map<string, number>
+): { snapshot: StoreSnapshot; removed: Record<string, number> } {
+  const isDeleted = (id: unknown) => typeof id === 'string' && deleted.has(sha256Hex(id)) ;
+  const goneIds = new Set(snapshot.users.filter((u) => isDeleted(u.id)).map((u) => u.id));
+  const removed = { users: 0, sessions: 0, conversations: 0, familyLinks: 0, videoRooms: 0, healthDiaries: 0, suggestionsUnlinked: 0 };
+  const keep = <T,>(list: T[], gone: (x: T) => boolean, counter: keyof typeof removed) =>
+    list.filter((x) => {
+      if (gone(x)) {
+        removed[counter]++;
+        return false;
+      }
+      return true;
+    });
+  const out: StoreSnapshot = {
+    ...snapshot,
+    users: keep(snapshot.users, (u) => goneIds.has(u.id), 'users'),
+    sessions: keep(snapshot.sessions, (x) => goneIds.has(x.userId), 'sessions'),
+    conversations: keep(snapshot.conversations, (x) => goneIds.has(x.userId), 'conversations'),
+    familyLinks: keep(snapshot.familyLinks, (l) => goneIds.has(l.primaryUserId) || (l.helperUserId !== undefined && goneIds.has(l.helperUserId)), 'familyLinks'),
+    videoRooms: keep(snapshot.videoRooms, (r) => r.hostUserId !== undefined && goneIds.has(r.hostUserId), 'videoRooms'),
+    healthDiaries: keep(snapshot.healthDiaries, (d) => goneIds.has(d.userId), 'healthDiaries'),
+    // Tickets are kept (as in the live database) but are no longer linked to the deleted account.
+    suggestions: snapshot.suggestions.map((t) => {
+      if (t.userId !== undefined && goneIds.has(t.userId)) {
+        removed.suggestionsUnlinked++;
+        const { userId: _gone, ...rest } = t;
+        return rest as typeof t;
+      }
+      return t;
+    }),
+    tombstones: [...snapshot.tombstones],
+  };
+  const have = new Set(out.tombstones.map((t) => t.idHash));
+  for (const [idHash, deletedAt] of deleted) {
+    if (!have.has(idHash)) out.tombstones.push({ idHash, deletedAt });
+  }
+  return { snapshot: out, removed };
+}
+
+/**
+ * Verifies a backup and prepares it for restoring: the deletion ledger kept next to the backups is applied.
+ * `skipLedger` is an explicit, deliberate bypass (for example when the ledger belongs to another service).
+ */
+export async function loadSnapshotForRestore(
+  dest: BackupDestination,
+  key: Buffer,
+  name: string,
+  opts: { skipLedger?: boolean } = {}
+): Promise<RestorePreparation> {
+  const verify = await verifyBackup(dest, name, key);
+  if (opts.skipLedger) {
+    return { verify, snapshot: verify.snapshot, ledgerEntries: 0, removedByLedger: {} };
+  }
+  const ledger = await readDeletionLedger(dest, key);
+  const applied = applyDeletionLedger(verify.snapshot, ledger);
+  return { verify, snapshot: applied.snapshot, ledgerEntries: ledger.size, removedByLedger: applied.removed };
 }
 
 /** Restores into the configured store, which must be EMPTY. Then re-reads and compares. */

@@ -33,13 +33,16 @@ import {
 import type {
   AcceptInviteResult,
   ChallengeRecord,
+  CreateSuggestionResult,
   CreateUserResult,
+  HealthDiaryConsent,
   HealthDiaryRecord,
   ImportReport,
   Mutator,
   SessionRecord,
   Store,
   StoreSnapshot,
+  SuggestionLimits,
   StoredConversation,
   StoredFamilyLink,
   StoredFeedback,
@@ -156,6 +159,14 @@ export class PostgresStore implements Store {
       await c.query(
         `INSERT INTO ${this.t('account_tombstones')} (id_hash, deleted_at) VALUES ($1, $2) ON CONFLICT (id_hash) DO NOTHING`,
         [tombstoneHash, Date.now()]
+      );
+      // The migration quarantine keeps whole records for manual review: those that belong to the deleted
+      // account (a conflicting copy of the account, its conversations, family links, rooms, diary) go too.
+      await c.query(
+        `DELETE FROM ${this.t('migration_quarantine')}
+          WHERE raw->>'id' = $1 OR raw->>'userId' = $1 OR raw->>'primaryUserId' = $1
+             OR raw->>'helperUserId' = $1 OR raw->>'hostUserId' = $1`,
+        [id]
       );
     });
   }
@@ -380,17 +391,30 @@ export class PostgresStore implements Store {
     const r = await this.pool.query(`SELECT ${SUGGESTION_COLUMNS} FROM ${this.t('suggestions')} ORDER BY created_at DESC`);
     return r.rows.map(rowToSuggestion);
   }
-  async createSuggestion(item: StoredSuggestion, cap: number) {
-    await this.tx(async (c) => {
+  async createSuggestion(item: StoredSuggestion, limits: SuggestionLimits): Promise<CreateSuggestionResult> {
+    return this.tx(async (c): Promise<CreateSuggestionResult> => {
+      // One lock per schema: the quota check and the insert are a single atomic step, so concurrent
+      // submissions cannot overshoot a quota. Nothing is deleted to make room.
+      await c.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`vnuchok-suggestions:${this.schema}`]);
+      const counts = await c.query(
+        `SELECT count(*)::int AS total,
+                count(*) FILTER (WHERE user_id IS NULL AND id NOT LIKE 'sug\\_seed\\_%')::int AS anonymous,
+                count(*) FILTER (WHERE user_id = $1)::int AS own
+           FROM ${this.t('suggestions')}`,
+        [item.userId ?? null]
+      );
+      const { total, anonymous, own } = counts.rows[0];
+      if (total >= limits.maxTotal) return { status: 'quota_exceeded', scope: 'total' };
+      if (item.userId) {
+        if (own >= limits.maxPerUser) return { status: 'quota_exceeded', scope: 'user' };
+      } else if (anonymous >= limits.maxAnonymous) {
+        return { status: 'quota_exceeded', scope: 'anonymous' };
+      }
       await c.query(
         `INSERT INTO ${this.t('suggestions')} (${SUGGESTION_COLUMNS}) VALUES (${placeholders(15)})`,
         suggestionToParams(item)
       );
-      await c.query(
-        `DELETE FROM ${this.t('suggestions')} WHERE id NOT IN (
-           SELECT id FROM ${this.t('suggestions')} ORDER BY created_at DESC LIMIT $1)`,
-        [cap]
-      );
+      return { status: 'ok' };
     });
   }
   async updateSuggestion(id: string, mutator: Mutator<StoredSuggestion>) {
@@ -444,6 +468,45 @@ export class PostgresStore implements Store {
   }
   async deleteHealthDiary(userId: string) {
     await this.pool.query(`DELETE FROM ${this.t('health_diaries')} WHERE user_id = $1`, [userId]);
+  }
+  // Consent lives in the account profile. All three operations lock the account row first, so a write
+  // and a revocation are strictly ordered: a write after the revocation sees no consent and is refused.
+  async grantHealthDiaryConsent(userId: string, consent: HealthDiaryConsent) {
+    return this.tx(async (c) => {
+      const r = await c.query(`SELECT profile FROM ${this.t('users')} WHERE id = $1 FOR UPDATE`, [userId]);
+      if (!r.rowCount) return false;
+      if (r.rows[0].profile?.healthDiaryConsent) return true;
+      await c.query(
+        `UPDATE ${this.t('users')} SET profile = jsonb_set(profile, '{healthDiaryConsent}', $2::jsonb, true), row_updated_at = now() WHERE id = $1`,
+        [userId, JSON.stringify(consent)]
+      );
+      return true;
+    });
+  }
+  async putHealthDiaryWithConsent(userId: string, record: HealthDiaryRecord) {
+    return this.tx(async (c) => {
+      const r = await c.query(`SELECT profile FROM ${this.t('users')} WHERE id = $1 FOR UPDATE`, [userId]);
+      if (!r.rowCount) return 'no_user' as const;
+      if (!r.rows[0].profile?.healthDiaryConsent) return 'no_consent' as const;
+      await c.query(
+        `INSERT INTO ${this.t('health_diaries')} (user_id, data, updated_at) VALUES ($1, $2, $3)
+         ON CONFLICT (user_id) DO UPDATE SET data = EXCLUDED.data, updated_at = EXCLUDED.updated_at`,
+        [userId, JSON.stringify(record.data), record.updatedAt]
+      );
+      return 'ok' as const;
+    });
+  }
+  async revokeHealthDiaryConsent(userId: string) {
+    return this.tx(async (c) => {
+      const r = await c.query(`SELECT 1 FROM ${this.t('users')} WHERE id = $1 FOR UPDATE`, [userId]);
+      if (!r.rowCount) return false;
+      await c.query(`DELETE FROM ${this.t('health_diaries')} WHERE user_id = $1`, [userId]);
+      await c.query(
+        `UPDATE ${this.t('users')} SET profile = profile - 'healthDiaryConsent', row_updated_at = now() WHERE id = $1`,
+        [userId]
+      );
+      return true;
+    });
   }
 
   // ---------- backup / restore ----------
