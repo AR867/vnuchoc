@@ -100,3 +100,24 @@ test('P1.2.1: старую копию можно удалить без согл�
   assert.equal((await api(s, 'DELETE', '/api/auth/account', undefined, b.token)).status, 200);
   assert.equal(await storedDiaryRows(b.user.id), 0);
 });
+
+test('P1.2.1: запрос для подсчёта старых копий (scripts/sql/legacy-diary-audit.sql) считает именно их и только счётчики', { skip: !isPostgres() }, async () => {
+  const sql = fs.readFileSync(path.join(import.meta.dirname, '..', '..', 'scripts', 'sql', 'legacy-diary-audit.sql'), 'utf-8').replaceAll('{{schema}}', `"${s.dataDir}"`);
+  const count = async () => (await testPool().query(sql)).rows[0];
+  const before = await count();
+
+  const noConsent = await register(s, testName('Тест Счет Без'), 'legacy-pass-6');
+  await plantLegacyCopy(noConsent.user.id, [reading('bp-count-1', 181)]);
+  const later = await register(s, testName('Тест Счет Позже'), 'legacy-pass-7');
+  await plantLegacyCopy(later.user.id, [reading('bp-count-2', 182)]);
+  await grant(later.token);
+  const fresh = await register(s, testName('Тест Счет Новая'), 'legacy-pass-8');
+  await grant(fresh.token);
+  await api(s, 'PUT', '/api/health-diary', { bloodPressure: [reading('bp-count-3', 183)], medications: [] }, fresh.token);
+
+  const after_ = await count();
+  assert.equal(Number(after_.legacy_copies) - Number(before.legacy_copies), 2, 'новая копия под согласием не считается старой');
+  assert.equal(Number(after_.without_any_consent) - Number(before.without_any_consent), 1);
+  assert.equal(Number(after_.written_before_consent) - Number(before.written_before_consent), 1);
+  assert.deepEqual(Object.keys(after_).sort(), ['legacy_copies', 'newest_ms', 'oldest_ms', 'without_any_consent', 'written_before_consent'], 'в результате только счётчики и даты');
+});
