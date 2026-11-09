@@ -2265,13 +2265,18 @@ app.get('/api/health-diary', ah(async (req: Request, res: Response) => {
     return res.status(401).json({ error: 'unauthorized' });
   }
   const consent = user.healthDiaryConsent;
-  // Without a recorded consent nothing is returned (this also covers copies stored by earlier versions).
-  const record = consent ? await store.getHealthDiary(user.id) : null;
+  const stored = await store.getHealthDiary(user.id);
+  // A consent covers only what was written AFTER it. A copy that predates the consent (stored by a version
+  // before P1.2, when the server recorded no consent) is never returned, not even after a new consent: it may
+  // hold another person's readings (audit C3). It stays untouched until the person deletes it
+  // (DELETE /api/health-diary) or their next save replaces it. `legacyCopy` lets the client offer that.
+  const record = consent && stored && stored.updatedAt >= consent.at ? stored : null;
   return res.json({
     consent: Boolean(consent),
     consentAt: consent?.at ?? null,
     consentVersion: consent?.version ?? null,
     stored: Boolean(record),
+    legacyCopy: Boolean(stored) && !record,
     data: record?.data ?? null,
     updatedAt: record?.updatedAt ?? null,
   });
