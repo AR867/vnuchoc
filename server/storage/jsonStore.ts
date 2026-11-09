@@ -14,13 +14,16 @@ import crypto from 'crypto';
 import type {
   AcceptInviteResult,
   ChallengeRecord,
+  CreateSuggestionResult,
   CreateUserResult,
+  HealthDiaryConsent,
   HealthDiaryRecord,
   ImportReport,
   Mutator,
   SessionRecord,
   Store,
   StoreSnapshot,
+  SuggestionLimits,
   StoredConversation,
   StoredFamilyLink,
   StoredFeedback,
@@ -340,10 +343,19 @@ export class JsonStore implements Store {
   async listSuggestions() {
     return this.suggestions().sort((a, b) => b.createdAt - a.createdAt);
   }
-  async createSuggestion(item: StoredSuggestion, cap: number) {
+  async createSuggestion(item: StoredSuggestion, limits: SuggestionLimits): Promise<CreateSuggestionResult> {
     const all = this.suggestions();
+    if (all.length >= limits.maxTotal) return { status: 'quota_exceeded', scope: 'total' };
+    if (item.userId) {
+      if (all.filter((s) => s.userId === item.userId).length >= limits.maxPerUser) {
+        return { status: 'quota_exceeded', scope: 'user' };
+      }
+    } else if (all.filter((s) => !s.userId && !isSeedSuggestion(s)).length >= limits.maxAnonymous) {
+      return { status: 'quota_exceeded', scope: 'anonymous' };
+    }
     all.unshift(item);
-    this.write('suggestions.json', all.slice(0, cap));
+    this.write('suggestions.json', all);
+    return { status: 'ok' };
   }
   async updateSuggestion(id: string, mutator: Mutator<StoredSuggestion>) {
     const all = this.suggestions();
@@ -388,6 +400,40 @@ export class JsonStore implements Store {
       delete all[userId];
       this.write('health_diaries.json', all);
     }
+  }
+  // Each of these runs synchronously inside one call, so within the process no other request can
+  // interleave between the consent check and the write.
+  async grantHealthDiaryConsent(userId: string, consent: HealthDiaryConsent) {
+    const users = this.users();
+    const u = users[userId];
+    if (!u) return false;
+    if (!u.healthDiaryConsent) {
+      u.healthDiaryConsent = consent;
+      this.saveUsers(users);
+    }
+    return true;
+  }
+  async putHealthDiaryWithConsent(userId: string, record: HealthDiaryRecord) {
+    const u = this.users()[userId];
+    if (!u) return 'no_user' as const;
+    if (!u.healthDiaryConsent) return 'no_consent' as const;
+    const all = this.diaries();
+    all[userId] = record;
+    this.write('health_diaries.json', all);
+    return 'ok' as const;
+  }
+  async revokeHealthDiaryConsent(userId: string) {
+    const users = this.users();
+    const u = users[userId];
+    if (!u) return false;
+    // Data first, consent second: an interruption can only leave a consent without data (harmless),
+    // never data without a consent.
+    await this.deleteHealthDiary(userId);
+    if (u.healthDiaryConsent) {
+      delete u.healthDiaryConsent;
+      this.saveUsers(users);
+    }
+    return true;
   }
 
   // ---------- backup / restore ----------

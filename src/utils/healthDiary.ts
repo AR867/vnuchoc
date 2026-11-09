@@ -371,6 +371,13 @@ export function getInitialMedicationReminders(): MedicationReminder[] {
   ];
 }
 
+/**
+ * Version of the text the person agrees to when switching on the copy of the diary in the account.
+ * The server stores it together with the time of consent (the consent itself is recorded on the server,
+ * never trusted from the client). Change it when the consent text changes.
+ */
+export const HEALTH_DIARY_CONSENT_VERSION = 'health-diary-v1';
+
 export const BP_STORAGE_KEY = 'vnuchok_health_bp_entries_v1';
 export const MED_STORAGE_KEY = 'vnuchok_health_med_reminders_v1';
 

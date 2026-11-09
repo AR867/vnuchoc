@@ -20,6 +20,7 @@ import {
   type TestServer,
 } from '../security/harness.ts';
 import { generateTotpCode } from '../../src/utils/twoFactor.ts';
+import { HEALTH_DIARY_CONSENT_VERSION } from '../../src/utils/healthDiary.ts';
 
 const pgSkip = !isPostgres() && 'только для VNUCHOK_TEST_BACKEND=postgres';
 
@@ -34,7 +35,9 @@ test('аккаунт, переписка, семья и дневник сохр�
   await api(s, 'POST', '/api/chat/conversations', { id: 'c1', title: 'Разговор', messages: [{ role: 'user', text: 'Привет, Винни', timestamp: 1 }] }, u.token);
   const inv = await api(s, 'POST', '/api/family/invite', undefined, u.token);
   await api(s, 'POST', '/api/family/accept', { inviteCode: inv.body.link.inviteCode }, h.token);
-  await api(s, 'PUT', '/api/health-diary', { consent: true, bloodPressure: [{ id: 'bp1', systolic: 125, diastolic: 82, pulse: 70, timestamp: 1 }], medications: [] }, u.token);
+  // The consent is recorded on the server (P1.2): first the explicit consent, then the copy.
+  await api(s, 'POST', '/api/health-diary/consent', { version: HEALTH_DIARY_CONSENT_VERSION }, u.token);
+  await api(s, 'PUT', '/api/health-diary', { bloodPressure: [{ id: 'bp1', systolic: 125, diastolic: 82, pulse: 70, timestamp: 1 }], medications: [] }, u.token);
   await api(s, 'POST', '/api/auth/favorites/toggle', { instructionId: 'gosuslugi-register' }, u.token);
   await s.stop();
 
@@ -114,14 +117,17 @@ test('дневник здоровья: только с согласия, тол�
     const a = await register(s, testName('Тест Дневник А'), 'diary-pass-1');
     const b = await register(s, testName('Тест Дневник Б'), 'diary-pass-2');
     const entry = { bloodPressure: [{ id: 'bp1', systolic: 140, diastolic: 90, pulse: 80, timestamp: 1 }], medications: [] };
+    // A flag in the request body is not a consent any more: the server must hold the recorded consent.
     assert.equal((await api(s, 'PUT', '/api/health-diary', entry, a.token)).body.error, 'consent_required');
+    assert.equal((await api(s, 'PUT', '/api/health-diary', { ...entry, consent: true }, a.token)).body.error, 'consent_required');
     assert.equal((await api(s, 'PUT', '/api/health-diary', { ...entry, consent: true })).status, 401);
-    assert.equal((await api(s, 'PUT', '/api/health-diary', { ...entry, consent: true }, a.token)).status, 200);
+    assert.equal((await api(s, 'POST', '/api/health-diary/consent', { version: HEALTH_DIARY_CONSENT_VERSION }, a.token)).status, 200);
+    assert.equal((await api(s, 'PUT', '/api/health-diary', entry, a.token)).status, 200);
     const other = await api(s, 'GET', '/api/health-diary', undefined, b.token);
     assert.equal(other.body.stored, false);
     assert.equal(other.body.data, null);
     assert.equal((await api(s, 'GET', '/api/health-diary')).status, 401);
-    const bad = await api(s, 'PUT', '/api/health-diary', { consent: true, bloodPressure: [{ no: 'id' }], medications: [] }, a.token);
+    const bad = await api(s, 'PUT', '/api/health-diary', { bloodPressure: [{ no: 'id' }], medications: [] }, a.token);
     assert.equal(bad.status, 400);
     await api(s, 'DELETE', '/api/auth/account', undefined, a.token);
     const a2 = await register(s, testName('Тест Дневник В'), 'diary-pass-3');

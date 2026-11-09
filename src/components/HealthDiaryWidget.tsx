@@ -14,13 +14,11 @@ import {
   AlertTriangle,
 } from 'lucide-react';
 import { useSettings } from '../context/SettingsContext';
+import { useAuth } from '../context/AuthContext';
+import { loadDiary, saveDiary } from '../utils/healthDiaryStorage';
 import {
   BloodPressureEntry,
   MedicationReminder,
-  BP_STORAGE_KEY,
-  MED_STORAGE_KEY,
-  parseStoredBloodPressureEntries,
-  parseStoredMedicationReminders,
   validateBloodPressureInput,
   classifyBloodPressure,
   calculateHealthSummary,
@@ -35,27 +33,22 @@ interface HealthDiaryWidgetProps {
   onAskVinni?: (prompt: string) => void;
 }
 
-export const HealthDiaryWidget: React.FC<HealthDiaryWidgetProps> = ({
+/** The home-screen diary shows the diary of the signed-in person (or the device's guest diary). */
+export const HealthDiaryWidget: React.FC<HealthDiaryWidgetProps> = (props) => {
+  const { user } = useAuth();
+  return <HealthDiaryWidgetForOwner key={user?.id ?? 'guest'} ownerId={user?.id ?? null} {...props} />;
+};
+
+const HealthDiaryWidgetForOwner: React.FC<HealthDiaryWidgetProps & { ownerId: string | null }> = ({
+  ownerId,
   onOpenHealthDiary,
   onAskVinni,
 }) => {
   const { playClickSound, speakText, stopSpeaking, isSpeaking } = useSettings();
 
-  const [entries, setEntries] = useState<BloodPressureEntry[]>(() => {
-    try {
-      return parseStoredBloodPressureEntries(localStorage.getItem(BP_STORAGE_KEY));
-    } catch {
-      return parseStoredBloodPressureEntries(null);
-    }
-  });
+  const [entries, setEntries] = useState<BloodPressureEntry[]>(() => loadDiary(localStorage, ownerId).entries);
 
-  const [medications, setMedications] = useState<MedicationReminder[]>(() => {
-    try {
-      return parseStoredMedicationReminders(localStorage.getItem(MED_STORAGE_KEY));
-    } catch {
-      return parseStoredMedicationReminders(null);
-    }
-  });
+  const [medications, setMedications] = useState<MedicationReminder[]>(() => loadDiary(localStorage, ownerId).medications);
 
   // Inline Quick BP Form State
   const [isQuickFormOpen, setIsQuickFormOpen] = useState(false);
@@ -67,20 +60,8 @@ export const HealthDiaryWidget: React.FC<HealthDiaryWidgetProps> = ({
   const [statusToast, setStatusToast] = useState<string | null>(null);
 
   useEffect(() => {
-    try {
-      localStorage.setItem(BP_STORAGE_KEY, JSON.stringify(entries));
-    } catch {
-      // ignore storage errors
-    }
-  }, [entries]);
-
-  useEffect(() => {
-    try {
-      localStorage.setItem(MED_STORAGE_KEY, JSON.stringify(medications));
-    } catch {
-      // ignore storage errors
-    }
-  }, [medications]);
+    saveDiary(localStorage, ownerId, entries, medications);
+  }, [entries, medications, ownerId]);
 
   const todayKey = getTodayDateKey();
 

@@ -12,6 +12,9 @@
  *    the raw record is kept in migration_quarantine for manual review.
  *  - After inserting, every migrated account is read back and compared with the source.
  *  - The report contains counts and short record fingerprints only — no personal data.
+ *  - Deleted accounts stay deleted (audit H2): accounts whose tombstone exists in the target database or in
+ *    the export are NOT migrated, nor is anything that belonged to them. Their content is never written to
+ *    the quarantine (it would keep a deleted person's data).
  */
 import crypto from 'crypto';
 import fs from 'fs';
@@ -188,6 +191,15 @@ export async function migrateJsonToPostgres(opts: {
     );
     report.runId = Number(run.rows[0].id);
 
+    // Accounts the person deleted: tombstones already in the target and those carried by the export.
+    const deletedHashes = new Set<string>();
+    for (const row of (await client.query(`SELECT id_hash FROM ${t('account_tombstones')}`)).rows) deletedHashes.add(row.id_hash);
+    for (const tb of (src.data['account_tombstones.json'] as any[]) || []) {
+      if (isObj(tb) && typeof tb.idHash === 'string' && /^[0-9a-f]{64}$/.test(tb.idHash)) deletedHashes.add(tb.idHash);
+    }
+    const isDeleted = (id: unknown) =>
+      typeof id === 'string' && deletedHashes.has(crypto.createHash('sha256').update(id, 'utf8').digest('hex'));
+
     // ---------------- users ----------------
     const usersReport = coll('users');
     const sourceUsers = (src.data['users.json'] as Record<string, any>) || {};
@@ -201,6 +213,12 @@ export async function migrateJsonToPostgres(opts: {
       }
       if (!isStr(raw.id) || raw.id !== key) {
         quarantine('users.json', usersReport, 'key_id_mismatch', raw);
+        continue;
+      }
+      if (isDeleted(raw.id)) {
+        // The person deleted this account after the export was made. It stays deleted; nothing is kept.
+        usersReport.skipped++;
+        reason(usersReport, 'deleted_account');
         continue;
       }
       if (!isStr(raw.username) || !raw.username.trim()) {
@@ -309,6 +327,11 @@ export async function migrateJsonToPostgres(opts: {
         reason(sessionsReport, 'expired');
         continue;
       }
+      if (isDeleted(s.userId)) {
+        sessionsReport.skipped++;
+        reason(sessionsReport, 'owner_deleted');
+        continue;
+      }
       if (!(await userExists(s.userId))) {
         // Session tokens are secrets: they are not quarantined, just not migrated.
         sessionsReport.skipped++;
@@ -331,6 +354,11 @@ export async function migrateJsonToPostgres(opts: {
       convReport.source++;
       if (!isObj(raw) || !isStr(raw.id) || !isStr(raw.userId) || !Array.isArray(raw.messages)) {
         quarantine('conversations.json', convReport, 'invalid_record', raw);
+        continue;
+      }
+      if (isDeleted(raw.userId)) {
+        convReport.skipped++;
+        reason(convReport, 'owner_deleted');
         continue;
       }
       if (!(await userExists(raw.userId))) {
@@ -383,6 +411,11 @@ export async function migrateJsonToPostgres(opts: {
         (raw.helperRole === undefined || ['helper', 'coordinator'].includes(raw.helperRole));
       if (!valid) {
         quarantine('family.json', famReport, 'invalid_record', raw);
+        continue;
+      }
+      if (isDeleted(raw.primaryUserId) || isDeleted(raw.helperUserId)) {
+        famReport.skipped++;
+        reason(famReport, 'owner_deleted');
         continue;
       }
       if (!(await userExists(raw.primaryUserId)) || (raw.helperUserId && !(await userExists(raw.helperUserId)))) {
@@ -441,6 +474,11 @@ export async function migrateJsonToPostgres(opts: {
         isNum(raw.createdAt);
       if (!valid) {
         quarantine('video_rooms.json', roomReport, 'invalid_record', raw);
+        continue;
+      }
+      if (isDeleted(raw.hostUserId)) {
+        roomReport.skipped++;
+        reason(roomReport, 'owner_deleted');
         continue;
       }
       if (raw.hostUserId && !(await userExists(raw.hostUserId))) {
@@ -575,6 +613,11 @@ export async function migrateJsonToPostgres(opts: {
       hdReport.source++;
       if (!isObj(raw) || !isObj(raw.data) || !isNum(raw.updatedAt)) {
         quarantine('health_diaries.json', hdReport, 'invalid_record', { userId, raw });
+        continue;
+      }
+      if (isDeleted(userId)) {
+        hdReport.skipped++;
+        reason(hdReport, 'owner_deleted');
         continue;
       }
       if (!(await userExists(userId))) {
