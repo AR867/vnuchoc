@@ -190,6 +190,21 @@ export interface ImportReport {
 
 export type CreateUserResult = 'ok' | 'username_taken' | 'id_taken';
 
+/**
+ * Storage quotas for tickets. Nothing is ever deleted to make room (audit H1): when a quota is
+ * reached the NEW record is refused. Anonymous submissions have their own quota, so a flood of
+ * anonymous requests can never block signed-in people or remove anyone's tickets.
+ */
+export interface SuggestionLimits {
+  maxTotal: number;
+  maxPerUser: number;
+  maxAnonymous: number;
+}
+
+export type CreateSuggestionResult =
+  | { status: 'ok' }
+  | { status: 'quota_exceeded'; scope: 'total' | 'user' | 'anonymous' };
+
 export type AcceptInviteResult =
   | { status: 'ok'; link: StoredFamilyLink }
   | { status: 'not_found' }
@@ -252,7 +267,8 @@ export interface Store {
   // Suggestions / tickets
   ensureSuggestionsSeeded(defaults: StoredSuggestion[]): Promise<void>;
   listSuggestions(): Promise<StoredSuggestion[]>;
-  createSuggestion(item: StoredSuggestion, cap: number): Promise<void>;
+  /** Inserts the ticket unless a quota is reached. Never deletes existing tickets. */
+  createSuggestion(item: StoredSuggestion, limits: SuggestionLimits): Promise<CreateSuggestionResult>;
   updateSuggestion(id: string, mutator: Mutator<StoredSuggestion>): Promise<StoredSuggestion | null>;
   deleteSuggestion(id: string): Promise<void>;
   countSuggestions(): Promise<number>;

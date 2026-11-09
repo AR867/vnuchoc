@@ -33,6 +33,7 @@ import {
 import type {
   AcceptInviteResult,
   ChallengeRecord,
+  CreateSuggestionResult,
   CreateUserResult,
   HealthDiaryRecord,
   ImportReport,
@@ -40,6 +41,7 @@ import type {
   SessionRecord,
   Store,
   StoreSnapshot,
+  SuggestionLimits,
   StoredConversation,
   StoredFamilyLink,
   StoredFeedback,
@@ -380,17 +382,30 @@ export class PostgresStore implements Store {
     const r = await this.pool.query(`SELECT ${SUGGESTION_COLUMNS} FROM ${this.t('suggestions')} ORDER BY created_at DESC`);
     return r.rows.map(rowToSuggestion);
   }
-  async createSuggestion(item: StoredSuggestion, cap: number) {
-    await this.tx(async (c) => {
+  async createSuggestion(item: StoredSuggestion, limits: SuggestionLimits): Promise<CreateSuggestionResult> {
+    return this.tx(async (c): Promise<CreateSuggestionResult> => {
+      // One lock per schema: the quota check and the insert are a single atomic step, so concurrent
+      // submissions cannot overshoot a quota. Nothing is deleted to make room.
+      await c.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`vnuchok-suggestions:${this.schema}`]);
+      const counts = await c.query(
+        `SELECT count(*)::int AS total,
+                count(*) FILTER (WHERE user_id IS NULL AND id NOT LIKE 'sug\\_seed\\_%')::int AS anonymous,
+                count(*) FILTER (WHERE user_id = $1)::int AS own
+           FROM ${this.t('suggestions')}`,
+        [item.userId ?? null]
+      );
+      const { total, anonymous, own } = counts.rows[0];
+      if (total >= limits.maxTotal) return { status: 'quota_exceeded', scope: 'total' };
+      if (item.userId) {
+        if (own >= limits.maxPerUser) return { status: 'quota_exceeded', scope: 'user' };
+      } else if (anonymous >= limits.maxAnonymous) {
+        return { status: 'quota_exceeded', scope: 'anonymous' };
+      }
       await c.query(
         `INSERT INTO ${this.t('suggestions')} (${SUGGESTION_COLUMNS}) VALUES (${placeholders(15)})`,
         suggestionToParams(item)
       );
-      await c.query(
-        `DELETE FROM ${this.t('suggestions')} WHERE id NOT IN (
-           SELECT id FROM ${this.t('suggestions')} ORDER BY created_at DESC LIMIT $1)`,
-        [cap]
-      );
+      return { status: 'ok' };
     });
   }
   async updateSuggestion(id: string, mutator: Mutator<StoredSuggestion>) {

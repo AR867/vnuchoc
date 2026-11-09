@@ -438,6 +438,18 @@ const DEFAULT_SUGGESTIONS: StoredSuggestion[] = [
   },
 ];
 
+function positiveIntEnv(name: string, fallback: number): number {
+  const n = parseInt(process.env[name] || '', 10);
+  return Number.isFinite(n) && n > 0 ? n : fallback;
+}
+
+/** Ticket quotas (audit H1). Anonymous tickets have a separate, smaller quota. */
+const SUGGESTION_LIMITS = {
+  maxTotal: positiveIntEnv('SUGGESTIONS_MAX_TOTAL', 5000),
+  maxPerUser: positiveIntEnv('SUGGESTIONS_MAX_PER_USER', 200),
+  maxAnonymous: positiveIntEnv('SUGGESTIONS_MAX_ANONYMOUS', 300),
+};
+
 /** Suggestions as the public screen has always seen them: built-in examples while the store is empty. */
 async function listSuggestionsOrDefaults(): Promise<StoredSuggestion[]> {
   const items = await store.listSuggestions();
@@ -1971,7 +1983,19 @@ app.post('/api/suggestions', ah(async (req: Request, res: Response) => {
 
   // The built-in examples become real rows on the first write (as the JSON format always did).
   await store.ensureSuggestionsSeeded(DEFAULT_SUGGESTIONS);
-  await store.createSuggestion(entry, 300);
+  // Quotas refuse the NEW ticket; existing tickets are never deleted to make room (audit H1).
+  const created = await store.createSuggestion(entry, SUGGESTION_LIMITS);
+  if (created.status === 'quota_exceeded') {
+    return res.status(429).json({
+      error: 'quota_exceeded',
+      message:
+        created.scope === 'anonymous'
+          ? 'Лимит анонимных обращений исчерпан. Войдите в аккаунт, чтобы отправить обращение.'
+          : created.scope === 'user'
+            ? 'Вы отправили слишком много обращений. Дождитесь ответа на предыдущие.'
+            : 'Приём обращений временно приостановлен. Попробуйте позже.',
+    });
+  }
   return res.json({ status: 'ok', item: { ...entry, ownerClientToken: undefined } });
 }));
 

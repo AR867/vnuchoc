@@ -14,6 +14,7 @@ import crypto from 'crypto';
 import type {
   AcceptInviteResult,
   ChallengeRecord,
+  CreateSuggestionResult,
   CreateUserResult,
   HealthDiaryRecord,
   ImportReport,
@@ -21,6 +22,7 @@ import type {
   SessionRecord,
   Store,
   StoreSnapshot,
+  SuggestionLimits,
   StoredConversation,
   StoredFamilyLink,
   StoredFeedback,
@@ -340,10 +342,19 @@ export class JsonStore implements Store {
   async listSuggestions() {
     return this.suggestions().sort((a, b) => b.createdAt - a.createdAt);
   }
-  async createSuggestion(item: StoredSuggestion, cap: number) {
+  async createSuggestion(item: StoredSuggestion, limits: SuggestionLimits): Promise<CreateSuggestionResult> {
     const all = this.suggestions();
+    if (all.length >= limits.maxTotal) return { status: 'quota_exceeded', scope: 'total' };
+    if (item.userId) {
+      if (all.filter((s) => s.userId === item.userId).length >= limits.maxPerUser) {
+        return { status: 'quota_exceeded', scope: 'user' };
+      }
+    } else if (all.filter((s) => !s.userId && !isSeedSuggestion(s)).length >= limits.maxAnonymous) {
+      return { status: 'quota_exceeded', scope: 'anonymous' };
+    }
     all.unshift(item);
-    this.write('suggestions.json', all.slice(0, cap));
+    this.write('suggestions.json', all);
+    return { status: 'ok' };
   }
   async updateSuggestion(id: string, mutator: Mutator<StoredSuggestion>) {
     const all = this.suggestions();
