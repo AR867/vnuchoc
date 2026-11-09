@@ -39,11 +39,17 @@ export function testPool(): pg.Pool {
 
 const createdSchemas = new Set<string>();
 after(async () => {
-  if (!pgPool) return;
+  // The pool is created lazily by testPool(). A test file that only spawns servers never asks for it, yet its
+  // servers still created schemas: open the pool here when there is something to drop, otherwise they leak.
+  if (!pgPool && createdSchemas.size === 0) return;
+  const pool = testPool();
   for (const s of createdSchemas) {
-    await pgPool.query(`DROP SCHEMA IF EXISTS "${s}" CASCADE`).catch(() => {});
+    // A failed drop must not hide a leak: report it (stderr) without failing the run.
+    await pool.query(`DROP SCHEMA IF EXISTS "${s}" CASCADE`).catch((err) => {
+      console.error(`[harness] не удалось удалить тестовую схему ${s}: ${err?.code || err?.message}`);
+    });
   }
-  await pgPool.end().catch(() => {});
+  await pool.end().catch(() => {});
   pgPool = null;
 });
 
