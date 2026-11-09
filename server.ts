@@ -40,26 +40,30 @@ import {
 } from './server/securityConfig.ts';
 import { deriveRecoveryKey, sealRecoveryToken, openRecoveryToken } from './server/accountRecovery.ts';
 import { RateLimiter } from './server/rateLimiter.ts';
-import { checkSecondFactor, replenishIfLow, BACKUP_CODES_PER_SET } from './server/twoFactorPolicy.ts';
+import { checkSecondFactor, replenishIfLow, BACKUP_CODES_PER_SET, type SecondFactorCheck } from './server/twoFactorPolicy.ts';
+import { openStoreFromEnv } from './server/storage/index.ts';
+import type {
+  Store,
+  StoredUser,
+  StoredConversation,
+  StoredFamilyLink,
+  StoredVideoRoom,
+  StoredSuggestion,
+  StoredFeedback,
+} from './server/storage/types.ts';
+import { startBackupScheduler, type BackupRunStatus } from './server/backup/scheduler.ts';
 
-dotenv.config();
+dotenv.config({ quiet: true });
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const PORT = parseInt(process.env.PORT || '3000', 10);
-// VNUCHOK_DATA_DIR allows pointing the server at a persistent volume (and isolated test data).
-const DATA_DIR = process.env.VNUCHOK_DATA_DIR
-  ? path.resolve(process.env.VNUCHOK_DATA_DIR)
-  : path.join(__dirname, 'data');
-const BACKUP_DIR = path.join(DATA_DIR, 'backups');
-const USERS_FILE = path.join(DATA_DIR, 'users.json');
-const CONVERSATIONS_FILE = path.join(DATA_DIR, 'conversations.json');
-const SESSIONS_FILE = path.join(DATA_DIR, 'sessions.json');
-const FAMILY_FILE = path.join(DATA_DIR, 'family.json');
-const SUGGESTIONS_FILE = path.join(DATA_DIR, 'suggestions.json');
-const VIDEO_ROOMS_FILE = path.join(DATA_DIR, 'video_rooms.json');
-const TOMBSTONES_FILE = path.join(DATA_DIR, 'account_tombstones.json');
+// Storage (JSON files or PostgreSQL) is opened in startServer(); see server/storage/.
+let store: Store;
+let storageDescription = 'не инициализировано';
+// Result of the last automatic backup run (shown in the admin dashboard).
+let lastBackupStatus: BackupRunStatus = { ok: false, at: null };
 
 // ----------------- Secrets (no defaults: missing or weak secrets disable the dependent feature) -----------------
 const sessionSecretCheck = evaluateSecret(process.env.SESSION_SECRET, SESSION_SECRET_MIN_LENGTH);
@@ -84,17 +88,13 @@ if (ADMIN_USER_IDS.size > 0) {
   );
 }
 
-if (!fs.existsSync(DATA_DIR)) {
-  fs.mkdirSync(DATA_DIR, { recursive: true });
-}
-if (!fs.existsSync(BACKUP_DIR)) {
-  fs.mkdirSync(BACKUP_DIR, { recursive: true });
-}
-
-// Create automatic safe reversible backup of existing JSON stores on server boot.
-// A file that cannot be parsed is NOT copied, so a corrupted store never overwrites the last good backup.
-function createSafeDataBackup() {
+// Same-disk snapshot of the JSON files on boot (JSON backend only). This is a convenience copy,
+// NOT a real backup — real backups go to separate storage (see server/backup and npm run backup).
+// A file that cannot be parsed is NOT copied, so a corrupted store never overwrites the last good copy.
+function createSafeDataBackup(dataDir: string) {
   try {
+    const backupDir = path.join(dataDir, 'backups');
+    if (!fs.existsSync(backupDir)) fs.mkdirSync(backupDir, { recursive: true, mode: 0o700 });
     const filesToBackup = [
       'users.json',
       'conversations.json',
@@ -104,25 +104,24 @@ function createSafeDataBackup() {
       'feedback.json',
       'video_rooms.json',
       'account_tombstones.json',
+      'health_diaries.json',
     ];
     for (const fileName of filesToBackup) {
-      const src = path.join(DATA_DIR, fileName);
+      const src = path.join(dataDir, fileName);
       if (fs.existsSync(src)) {
         try {
           JSON.parse(fs.readFileSync(src, 'utf-8'));
         } catch {
-          console.error(`Data backup skipped: ${fileName} is not valid JSON; previous backup kept.`);
+          console.error(`Data backup skipped: ${fileName} is not valid JSON; previous copy kept.`);
           continue;
         }
-        const dest = path.join(BACKUP_DIR, `${fileName}.bak`);
-        fs.copyFileSync(src, dest);
+        fs.copyFileSync(src, path.join(backupDir, `${fileName}.bak`));
       }
     }
-  } catch (err) {
-    console.error('Data backup warning:', err);
+  } catch (err: any) {
+    console.error('Data backup warning:', err?.message || err);
   }
 }
-createSafeDataBackup();
 
 // ----------------- Platform Telemetry & Health Tracking (Stage 10) -----------------
 interface PlatformCriticalEvent {
@@ -173,33 +172,7 @@ function recordPlatformEvent(
   }
 }
 
-// ----------------- Persistent Storage Helpers -----------------
-interface StoredUser {
-  id: string;
-  username: string;
-  passwordHash: string;
-  salt: string;
-  createdAt: number;
-  favorites: string[];
-  twoFactorEnabled?: boolean;
-  twoFactorSecret?: string;
-  twoFactorPendingSecret?: string;
-  twoFactorBackupCodes?: string[];
-  twoFactorPendingBackupCodes?: string[];
-  isAdmin?: boolean;
-  adminGrantedAt?: number;
-  recoveredAt?: number;
-  recoveryMethod?: 'sealed_token' | 'legacy_reregistration';
-  settings?: Record<string, any>;
-  completedLessons?: string[];
-  reminders?: any[];
-  readInstructionIds?: string[];
-  completedQuizIds?: string[];
-  lessonHistory?: any[];
-  visitedVinniChat?: boolean;
-  scamChecksCount?: number;
-  notifications?: any[];
-}
+// ----------------- Accounts & sessions -----------------
 
 /**
  * Single source of truth for administrator rights.
@@ -232,141 +205,6 @@ function serializePublicUser(u: StoredUser) {
   };
 }
 
-interface StoredConversation {
-  id: string;
-  userId: string;
-  title: string;
-  messages: Array<{ role: 'user' | 'bot'; text: string; timestamp: number }>;
-  updatedAt: number;
-}
-
-class StorageCorruptedError extends Error {
-  constructor(file: string) {
-    super(`Storage file ${path.basename(file)} is unreadable; refusing to continue to avoid overwriting accounts.`);
-  }
-}
-
-function loadUsers(): Record<string, StoredUser> {
-  if (!fs.existsSync(USERS_FILE)) return {};
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(fs.readFileSync(USERS_FILE, 'utf-8'));
-  } catch (err) {
-    // Previously this returned {} and the next save overwrote every account.
-    // Fail loudly instead: requests get HTTP 500, data on disk stays intact.
-    console.error('Error loading users (file kept untouched):', (err as Error)?.message);
-    throw new StorageCorruptedError(USERS_FILE);
-  }
-  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-    throw new StorageCorruptedError(USERS_FILE);
-  }
-  return parsed as Record<string, StoredUser>;
-}
-
-// ----------------- Deleted-account tombstones (prevent resurrection through recovery tokens) -----------------
-function loadTombstones(): Set<string> {
-  try {
-    if (fs.existsSync(TOMBSTONES_FILE)) {
-      const parsed = JSON.parse(fs.readFileSync(TOMBSTONES_FILE, 'utf-8'));
-      if (Array.isArray(parsed)) return new Set(parsed.map((x: any) => String(x?.idHash || '')).filter(Boolean));
-    }
-  } catch (err) {
-    console.error('Error loading account tombstones:', (err as Error)?.message);
-  }
-  return new Set();
-}
-
-function addTombstone(userId: string) {
-  try {
-    let list: Array<{ idHash: string; deletedAt: number }> = [];
-    if (fs.existsSync(TOMBSTONES_FILE)) {
-      const parsed = JSON.parse(fs.readFileSync(TOMBSTONES_FILE, 'utf-8'));
-      if (Array.isArray(parsed)) list = parsed;
-    }
-    list.push({ idHash: sha256Hex(userId), deletedAt: Date.now() });
-    const tempFile = `${TOMBSTONES_FILE}.tmp`;
-    fs.writeFileSync(tempFile, JSON.stringify(list.slice(-50000), null, 2), 'utf-8');
-    fs.renameSync(tempFile, TOMBSTONES_FILE);
-  } catch (err) {
-    console.error('Error saving account tombstone:', (err as Error)?.message);
-  }
-}
-
-function saveUsers(users: Record<string, StoredUser>) {
-  try {
-    const tempFile = `${USERS_FILE}.tmp`;
-    fs.writeFileSync(tempFile, JSON.stringify(users, null, 2), 'utf-8');
-    fs.renameSync(tempFile, USERS_FILE);
-  } catch (err) {
-    console.error('Error saving users:', err);
-  }
-}
-
-function loadConversations(): StoredConversation[] {
-  try {
-    if (fs.existsSync(CONVERSATIONS_FILE)) {
-      const data = fs.readFileSync(CONVERSATIONS_FILE, 'utf-8');
-      return JSON.parse(data);
-    }
-  } catch (err) {
-    console.error('Error loading conversations:', err);
-  }
-  return [];
-}
-
-function saveConversations(convos: StoredConversation[]) {
-  try {
-    const tempFile = `${CONVERSATIONS_FILE}.tmp`;
-    fs.writeFileSync(tempFile, JSON.stringify(convos, null, 2), 'utf-8');
-    fs.renameSync(tempFile, CONVERSATIONS_FILE);
-  } catch (err) {
-    console.error('Error saving conversations:', err);
-  }
-}
-
-// Persistent sessions (backed by data/sessions.json)
-const activeSessions: Map<string, { userId: string; expiresAt: number }> = new Map();
-
-function loadSessions() {
-  try {
-    if (fs.existsSync(SESSIONS_FILE)) {
-      const raw = JSON.parse(fs.readFileSync(SESSIONS_FILE, 'utf-8')) as Record<
-        string,
-        { userId: string; expiresAt: number }
-      >;
-      const now = Date.now();
-      for (const [token, entry] of Object.entries(raw)) {
-        if (entry && entry.userId && entry.expiresAt > now) {
-          activeSessions.set(token, entry);
-        }
-      }
-    }
-  } catch (err) {
-    console.error('Error loading sessions:', err);
-  }
-}
-
-function saveSessions() {
-  try {
-    const now = Date.now();
-    const serializable: Record<string, { userId: string; expiresAt: number }> = {};
-    for (const [token, entry] of activeSessions.entries()) {
-      if (entry.expiresAt > now) {
-        serializable[token] = entry;
-      } else {
-        activeSessions.delete(token);
-      }
-    }
-    const tempFile = `${SESSIONS_FILE}.tmp`;
-    fs.writeFileSync(tempFile, JSON.stringify(serializable, null, 2), 'utf-8');
-    fs.renameSync(tempFile, SESSIONS_FILE);
-  } catch (err) {
-    console.error('Error saving sessions:', err);
-  }
-}
-
-loadSessions();
-
 function hashPassword(password: string, salt: string): string {
   return crypto.scryptSync(password, salt, 64).toString('hex');
 }
@@ -382,14 +220,10 @@ function verifyPasswordHash(password: string, salt: string, expectedHex: string)
   }
 }
 
-function createSession(userId: string, remember: boolean): string {
+async function createSession(userId: string, remember: boolean): Promise<string> {
   const token = crypto.randomBytes(32).toString('hex');
   const duration = remember ? 30 * 24 * 60 * 60 * 1000 : 24 * 60 * 60 * 1000;
-  activeSessions.set(token, {
-    userId,
-    expiresAt: Date.now() + duration,
-  });
-  saveSessions();
+  await store.createSession(token, { userId, expiresAt: Date.now() + duration });
   return token;
 }
 
@@ -404,21 +238,28 @@ function setSessionCookie(req: Request, res: Response, token: string, maxAgeMs: 
   });
 }
 
-function getSessionUser(req: Request): StoredUser | null {
-  const token = req.cookies?.vnuchok_session || req.headers.authorization?.replace('Bearer ', '');
+function sessionTokenOf(req: Request): string | undefined {
+  return req.cookies?.vnuchok_session || req.headers.authorization?.replace('Bearer ', '') || undefined;
+}
+
+async function getSessionUser(req: Request): Promise<StoredUser | null> {
+  const token = sessionTokenOf(req);
   if (!token) return null;
-
-  const session = activeSessions.get(token);
+  const session = await store.getSession(token);
   if (!session) return null;
-
   if (Date.now() > session.expiresAt) {
-    activeSessions.delete(token);
-    saveSessions();
+    await store.deleteSession(token);
     return null;
   }
+  return store.getUserById(session.userId);
+}
 
-  const users = loadUsers();
-  return users[session.userId] || null;
+/** Express 4 does not catch rejected promises: route them to the error handler. */
+type AsyncHandler = (req: Request, res: Response, next: NextFunction) => Promise<unknown>;
+function ah(fn: AsyncHandler) {
+  return (req: Request, res: Response, next: NextFunction) => {
+    fn(req, res, next).catch(next);
+  };
 }
 
 // Rate limiting in-memory (per instance), with periodic cleanup of expired buckets
@@ -455,12 +296,11 @@ function issueRecoveryToken(u: StoredUser): string | undefined {
  * Never overwrites an existing record, never restores deleted accounts, never grants admin rights,
  * and writes nothing unless the password matches the sealed hash.
  */
-function tryRestoreFromSealedToken(
-  users: Record<string, StoredUser>,
+async function tryRestoreFromSealedToken(
   token: unknown,
   normalizedUsername: string,
   password: string
-): StoredUser | null {
+): Promise<StoredUser | null> {
   if (!RECOVERY_KEY || typeof token !== 'string') return null;
   const payload = openRecoveryToken(token, RECOVERY_KEY);
   if (!payload) {
@@ -471,13 +311,13 @@ function tryRestoreFromSealedToken(
     recoveryStats.sealedTokenRejected += 1;
     return null;
   }
-  if (users[payload.id]) {
+  if (await store.getUserById(payload.id)) {
     // Same id already exists (possibly under another name) — never overwrite.
     recoveryStats.sealedTokenConflicts += 1;
     recordPlatformEvent('auth_error', 'Восстановление отклонено: конфликт идентификатора аккаунта', '/api/auth/login');
     return null;
   }
-  if (loadTombstones().has(sha256Hex(payload.id))) {
+  if (await store.isTombstoned(sha256Hex(payload.id))) {
     recoveryStats.sealedTokenRejected += 1;
     return null;
   }
@@ -499,8 +339,12 @@ function tryRestoreFromSealedToken(
     restored.twoFactorSecret = payload.twoFactorSecret;
     restored.twoFactorBackupCodes = payload.twoFactorBackupCodes || [];
   }
-  users[restored.id] = restored;
-  saveUsers(users);
+  const created = await store.createUser(restored);
+  if (created !== 'ok') {
+    // Someone took the name or id in the meantime: never overwrite.
+    recoveryStats.sealedTokenConflicts += 1;
+    return null;
+  }
   recoveryStats.sealedTokenRestores += 1;
   recordPlatformEvent('system_info', 'Аккаунт восстановлен по защищённому токену после потери данных сервера', '/api/auth/login');
   return restored;
@@ -560,107 +404,6 @@ app.use(express.json({ limit: '8mb' }));
 // Session cookies are random 256-bit tokens and are not signed; the secret is passed only when configured.
 app.use(cookieParser(SESSION_SECRET ?? undefined));
 
-const FEEDBACK_FILE = path.join(DATA_DIR, 'feedback.json');
-
-interface StoredFeedback {
-  id: string;
-  targetType: 'instruction' | 'scenario' | 'general';
-  targetId: string;
-  targetTitle?: string;
-  helpful?: boolean;
-  category?: 'helpful' | 'error_report' | 'new_topic';
-  comment?: string;
-  createdAt: number;
-}
-
-function loadFeedback(): StoredFeedback[] {
-  try {
-    if (fs.existsSync(FEEDBACK_FILE)) {
-      return JSON.parse(fs.readFileSync(FEEDBACK_FILE, 'utf-8'));
-    }
-  } catch (err) {
-    console.error('Error loading feedback:', err);
-  }
-  return [];
-}
-
-function saveFeedback(items: StoredFeedback[]) {
-  try {
-    const tempFile = `${FEEDBACK_FILE}.tmp`;
-    fs.writeFileSync(tempFile, JSON.stringify(items, null, 2), 'utf-8');
-    fs.renameSync(tempFile, FEEDBACK_FILE);
-  } catch (err) {
-    console.error('Error saving feedback:', err);
-  }
-}
-
-interface StoredFamilyLink {
-  id: string;
-  inviteCode: string;
-  primaryUserId: string;
-  primaryUsername: string;
-  helperUserId?: string;
-  helperUsername?: string;
-  helperRole?: 'helper' | 'coordinator';
-  status: 'pending' | 'active' | 'revoked';
-  permissions: {
-    allowAccessibilitySettings: boolean;
-    allowShareInstructions: boolean;
-    allowSharedReminders?: boolean;
-    allowSendTips?: boolean;
-  };
-  sharedInstructions: Array<{
-    id?: string;
-    type?: 'instruction' | 'tip' | 'link' | 'lesson' | 'reminder';
-    instructionId: string;
-    title: string;
-    sharedBy: string;
-    note?: string;
-    externalUrl?: string;
-    lessonId?: string;
-    reminderDate?: string;
-    reminderTime?: string;
-    status?: 'pending' | 'accepted' | 'declined';
-    sharedAt: number;
-  }>;
-  createdAt: number;
-  updatedAt: number;
-}
-
-function loadFamilyLinks(): StoredFamilyLink[] {
-  try {
-    if (fs.existsSync(FAMILY_FILE)) {
-      return JSON.parse(fs.readFileSync(FAMILY_FILE, 'utf-8'));
-    }
-  } catch (err) {
-    console.error('Error loading family links:', err);
-  }
-  return [];
-}
-
-function saveFamilyLinks(links: StoredFamilyLink[]) {
-  try {
-    const tempFile = `${FAMILY_FILE}.tmp`;
-    fs.writeFileSync(tempFile, JSON.stringify(links, null, 2), 'utf-8');
-    fs.renameSync(tempFile, FAMILY_FILE);
-  } catch (err) {
-    console.error('Error saving family links:', err);
-  }
-}
-
-interface StoredSuggestion {
-  id: string;
-  category: 'feature' | 'bug' | 'instruction' | 'wish' | 'rating';
-  title: string;
-  description: string;
-  rating?: number;
-  authorName: string;
-  userId?: string;
-  status: 'new' | 'planned' | 'implemented' | 'rejected';
-  adminNote?: string;
-  createdAt: number;
-}
-
 const DEFAULT_SUGGESTIONS: StoredSuggestion[] = [
   {
     id: 'sug_seed_1',
@@ -695,26 +438,10 @@ const DEFAULT_SUGGESTIONS: StoredSuggestion[] = [
   },
 ];
 
-function loadSuggestions(): StoredSuggestion[] {
-  try {
-    if (fs.existsSync(SUGGESTIONS_FILE)) {
-      const parsed = JSON.parse(fs.readFileSync(SUGGESTIONS_FILE, 'utf-8'));
-      if (Array.isArray(parsed) && parsed.length > 0) return parsed;
-    }
-  } catch (err) {
-    console.error('Error loading suggestions:', err);
-  }
-  return DEFAULT_SUGGESTIONS;
-}
-
-function saveSuggestions(items: StoredSuggestion[]) {
-  try {
-    const tempFile = `${SUGGESTIONS_FILE}.tmp`;
-    fs.writeFileSync(tempFile, JSON.stringify(items, null, 2), 'utf-8');
-    fs.renameSync(tempFile, SUGGESTIONS_FILE);
-  } catch (err) {
-    console.error('Error saving suggestions:', err);
-  }
+/** Suggestions as the public screen has always seen them: built-in examples while the store is empty. */
+async function listSuggestionsOrDefaults(): Promise<StoredSuggestion[]> {
+  const items = await store.listSuggestions();
+  return items.length > 0 ? items : [...DEFAULT_SUGGESTIONS].sort((a, b) => b.createdAt - a.createdAt);
 }
 
 // ----------------- Real Gemini AI Vinni Setup -----------------
@@ -758,18 +485,21 @@ const VINNI_SYSTEM_PROMPT = `Ты — Винни, доброжелательны
 
 // ----------------- API Endpoints -----------------
 
-// Health check (/api/health and /healthz)
-function handleHealthCheck(req: Request, res: Response) {
+// Health check (/api/health and /healthz). Returns 503 when the storage is unavailable,
+// so load balancers and container health checks do not route traffic to a broken instance.
+async function handleHealthCheck(req: Request, res: Response) {
   const isKeyConfigured = Boolean(process.env.GEMINI_API_KEY);
-  let storageWritable = false;
+  let storage = { ok: false, detail: 'not initialised' };
   try {
-    storageWritable = fs.existsSync(DATA_DIR);
+    storage = store ? await store.healthCheck() : storage;
   } catch {
-    storageWritable = false;
+    storage = { ok: false, detail: 'health check failed' };
   }
+  const storageWritable = storage.ok;
   const proto = (req.headers['x-forwarded-proto'] as string) || req.protocol;
-  res.json({
-    status: 'ok',
+  res.status(storage.ok ? 200 : 503).json({
+    status: storage.ok ? 'ok' : 'degraded',
+    storageBackend: store?.kind ?? null,
     service: 'vnuchok-web',
     timestamp: Date.now(),
     uptimeSeconds: Math.round(process.uptime()),
@@ -782,8 +512,8 @@ function handleHealthCheck(req: Request, res: Response) {
   });
 }
 
-app.get('/api/health', handleHealthCheck);
-app.get('/healthz', handleHealthCheck);
+app.get('/api/health', ah(handleHealthCheck));
+app.get('/healthz', ah(handleHealthCheck));
 
 function resolvePublicBaseUrl(req: Request): string {
   if (PRIMARY_DOMAIN) return `https://${PRIMARY_DOMAIN}`;
@@ -824,8 +554,8 @@ app.get('/sitemap.xml', (req: Request, res: Response) => {
 });
 
 // Feedback & Instruction Rating API
-app.post('/api/feedback', (req: Request, res: Response) => {
-  const clientIp = req.ip || req.socket.remoteAddress || 'unknown';
+app.post('/api/feedback', ah(async (req: Request, res: Response) => {
+  const clientIp = clientIpOf(req);
   if (!checkRateLimit(`fb:${clientIp}`, 15, 60000)) {
     return res.status(429).json({ error: 'rate_limited', message: 'Пожалуйста, подождите минуту перед отправкой нового отзыва.' });
   }
@@ -833,7 +563,6 @@ app.post('/api/feedback', (req: Request, res: Response) => {
   if (!targetType || !targetId) {
     return res.status(400).json({ error: 'invalid_payload', message: 'Не указан объект отзыва.' });
   }
-  const list = loadFeedback();
   const entry: StoredFeedback = {
     id: `fb_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
     targetType: ['instruction', 'scenario', 'general'].includes(targetType) ? targetType : 'general',
@@ -844,16 +573,13 @@ app.post('/api/feedback', (req: Request, res: Response) => {
     comment: comment ? sanitizeText(String(comment), 1000) : undefined,
     createdAt: Date.now(),
   };
-  list.push(entry);
-  saveFeedback(list);
+  await store.addFeedback(entry);
   return res.json({ status: 'ok', id: entry.id });
-});
+}));
 
-app.get('/api/feedback/stats', (_req: Request, res: Response) => {
-  const list = loadFeedback();
-  const helpfulCount = list.filter((x) => x.helpful === true).length;
-  return res.json({ total: list.length, helpfulCount });
-});
+app.get('/api/feedback/stats', ah(async (_req: Request, res: Response) => {
+  return res.json(await store.feedbackStats());
+}));
 
 // AI Chat endpoint (supports text + optional screenshot image for "Покажи, что у тебя на экране")
 app.post('/api/chat', async (req: Request, res: Response) => {
@@ -1201,7 +927,7 @@ app.get('/api/news', async (req: Request, res: Response) => {
 });
 
 // ----------------- Real Authentication API -----------------
-app.post('/api/auth/register', (req: Request, res: Response) => {
+app.post('/api/auth/register', ah(async (req: Request, res: Response) => {
   const clientIp = clientIpOf(req);
   if (!checkRateLimit(`reg:${clientIp}`, 12, 60000)) {
     return res.status(429).json({ error: 'rate_limited' });
@@ -1226,11 +952,7 @@ app.post('/api/auth/register', (req: Request, res: Response) => {
 
   const trimmedUsername = String(username).trim().replace(/\s+/g, ' ');
   const normalizedTarget = normalizeUsernameLookup(trimmedUsername);
-  const users = loadUsers();
-  const existing = Object.values(users).find(
-    (u) => normalizeUsernameLookup(u.username) === normalizedTarget
-  );
-  if (existing) {
+  if (await store.getUserByUsername(normalizedTarget)) {
     return res.status(409).json({ error: 'username_taken' });
   }
 
@@ -1252,13 +974,16 @@ app.post('/api/auth/register', (req: Request, res: Response) => {
   if (restoreReason === 'legacy_device_record') {
     newUser.recoveredAt = Date.now();
     newUser.recoveryMethod = 'legacy_reregistration';
-    recoveryStats.legacyReregistrations += 1;
   }
 
-  users[userId] = newUser;
-  saveUsers(users);
+  // Uniqueness is enforced atomically by the store (two simultaneous sign-ups cannot both win).
+  const created = await store.createUser(newUser);
+  if (created !== 'ok') {
+    return res.status(409).json({ error: 'username_taken' });
+  }
+  if (newUser.recoveryMethod) recoveryStats.legacyReregistrations += 1;
 
-  const token = createSession(userId, true);
+  const token = await createSession(userId, true);
   setSessionCookie(req, res, token, 30 * 24 * 60 * 60 * 1000);
 
   return res.json({
@@ -1267,23 +992,13 @@ app.post('/api/auth/register', (req: Request, res: Response) => {
     user: serializePublicUser(newUser),
     recoveryToken: issueRecoveryToken(newUser),
   });
-});
+}));
 
-// Short-lived pending 2FA challenges (valid for 10 minutes, max 5 wrong codes each)
-const pending2faChallenges: Map<
-  string,
-  { userId: string; remember: boolean; expiresAt: number; failures: number }
-> = new Map();
+// Pending 2FA challenges live in the store (valid for 10 minutes, max 5 wrong codes each),
+// so they work across several server instances.
 const MAX_2FA_FAILURES_PER_CHALLENGE = 5;
 
-function cleanupExpiredChallenges() {
-  const now = Date.now();
-  for (const [k, v] of pending2faChallenges) {
-    if (now > v.expiresAt) pending2faChallenges.delete(k);
-  }
-}
-
-app.post('/api/auth/login', (req: Request, res: Response) => {
+app.post('/api/auth/login', ah(async (req: Request, res: Response) => {
   const clientIp = clientIpOf(req);
   if (!checkRateLimit(`login:${clientIp}`, 15, 60000)) {
     return res.status(429).json({ error: 'rate_limited' });
@@ -1298,14 +1013,11 @@ app.post('/api/auth/login', (req: Request, res: Response) => {
   }
   if (req.body?.clientVaultEntry || req.body?.allowSeamlessRecovery) recoveryStats.legacyVaultIgnored += 1;
 
-  const users = loadUsers();
   const normalizedTarget = normalizeUsernameLookup(String(username));
-  let user = Object.values(users).find(
-    (u) => normalizeUsernameLookup(u.username) === normalizedTarget
-  );
+  let user = await store.getUserByUsername(normalizedTarget);
 
   if (!user && recoveryToken) {
-    user = tryRestoreFromSealedToken(users, recoveryToken, normalizedTarget, password) || undefined;
+    user = await tryRestoreFromSealedToken(recoveryToken, normalizedTarget, password);
   }
 
   if (!user) {
@@ -1318,9 +1030,8 @@ app.post('/api/auth/login', (req: Request, res: Response) => {
 
   // Check if 2-Factor Authentication is enabled for this user
   if (user.twoFactorEnabled && user.twoFactorSecret) {
-    cleanupExpiredChallenges();
     const tempToken = crypto.randomBytes(24).toString('hex');
-    pending2faChallenges.set(tempToken, {
+    await store.createChallenge(tempToken, {
       userId: user.id,
       remember: Boolean(remember),
       expiresAt: Date.now() + 10 * 60 * 1000,
@@ -1333,7 +1044,7 @@ app.post('/api/auth/login', (req: Request, res: Response) => {
     });
   }
 
-  const token = createSession(user.id, Boolean(remember));
+  const token = await createSession(user.id, Boolean(remember));
   setSessionCookie(
     req,
     res,
@@ -1347,9 +1058,9 @@ app.post('/api/auth/login', (req: Request, res: Response) => {
     user: serializePublicUser(user),
     recoveryToken: issueRecoveryToken(user),
   });
-});
+}));
 
-app.post('/api/auth/2fa/verify-login', (req: Request, res: Response) => {
+app.post('/api/auth/2fa/verify-login', ah(async (req: Request, res: Response) => {
   const clientIp = clientIpOf(req);
   if (!checkRateLimit(`2fa:${clientIp}`, 15, 60000)) {
     return res.status(429).json({ error: 'rate_limited' });
@@ -1360,42 +1071,46 @@ app.post('/api/auth/2fa/verify-login', (req: Request, res: Response) => {
     return res.status(400).json({ error: 'missing_fields' });
   }
 
-  const challenge = pending2faChallenges.get(String(tempToken));
+  const challengeToken = String(tempToken);
+  const challenge = await store.getChallenge(challengeToken);
   if (!challenge || Date.now() > challenge.expiresAt) {
-    pending2faChallenges.delete(String(tempToken));
+    await store.deleteChallenge(challengeToken);
     return res.status(401).json({ error: 'challenge_expired' });
   }
 
-  const users = loadUsers();
-  const user = users[challenge.userId];
-  if (!user || !user.twoFactorSecret) {
-    pending2faChallenges.delete(String(tempToken));
+  // The code is checked and a backup code is consumed atomically (two parallel requests
+  // with the same backup code cannot both succeed).
+  let check = { ok: false } as SecondFactorCheck;
+  let newBackupCodes = [] as string[];
+  let hasSecret = false as boolean;
+  const user = await store.updateUser(challenge.userId, (u) => {
+    hasSecret = Boolean(u.twoFactorSecret);
+    if (!u.twoFactorSecret) return false;
+    check = checkSecondFactor(u.twoFactorSecret, u.twoFactorBackupCodes, code);
+    if (!check.ok || check.method !== 'backup') return false;
+    // Backup codes are single-use. If few are left, top up so the person is never locked out;
+    // the new codes are returned once in this response and shown on screen.
+    const topped = replenishIfLow(check.remainingBackupCodes);
+    u.twoFactorBackupCodes = topped.codes;
+    newBackupCodes = topped.issued;
+  });
+  if (!user || !hasSecret) {
+    await store.deleteChallenge(challengeToken);
     return res.status(401).json({ error: 'user_not_found' });
   }
 
-  const check = checkSecondFactor(user.twoFactorSecret, user.twoFactorBackupCodes, code);
   if (!check.ok) {
-    challenge.failures += 1;
-    if (challenge.failures >= MAX_2FA_FAILURES_PER_CHALLENGE) {
+    const failures = await store.recordChallengeFailure(challengeToken);
+    if (failures >= MAX_2FA_FAILURES_PER_CHALLENGE) {
       // Too many wrong codes for this password check: start over with the password.
-      pending2faChallenges.delete(String(tempToken));
+      await store.deleteChallenge(challengeToken);
       return res.status(401).json({ error: 'challenge_expired' });
     }
     return res.status(401).json({ error: 'invalid_2fa_code' });
   }
 
-  let newBackupCodes: string[] = [];
-  if (check.method === 'backup') {
-    // Backup codes are single-use. If few are left, top up so the person is never locked out;
-    // the new codes are returned once in this response and shown on screen.
-    const topped = replenishIfLow(check.remainingBackupCodes);
-    user.twoFactorBackupCodes = topped.codes;
-    newBackupCodes = topped.issued;
-    saveUsers(users);
-  }
-
-  pending2faChallenges.delete(String(tempToken));
-  const token = createSession(user.id, challenge.remember);
+  await store.deleteChallenge(challengeToken);
+  const token = await createSession(user.id, challenge.remember);
   setSessionCookie(
     req,
     res,
@@ -1407,40 +1122,41 @@ app.post('/api/auth/2fa/verify-login', (req: Request, res: Response) => {
     status: 'ok',
     token,
     user: serializePublicUser(user),
-    usedBackupCode: check.method === 'backup',
+    usedBackupCode: (check as SecondFactorCheck).ok && (check as any).method === 'backup',
     backupCodesRemaining: (user.twoFactorBackupCodes || []).length,
     newBackupCodes: newBackupCodes.length > 0 ? newBackupCodes : undefined,
     recoveryToken: issueRecoveryToken(user),
   });
-});
+}));
 
 // Setup 2FA (generates a pending secret and a fresh set of backup codes; nothing is active until /enable)
-app.post('/api/auth/2fa/setup', (req: Request, res: Response) => {
-  const sessionUser = getSessionUser(req);
+app.post('/api/auth/2fa/setup', ah(async (req: Request, res: Response) => {
+  const sessionUser = await getSessionUser(req);
   if (!sessionUser) {
     return res.status(401).json({ error: 'unauthorized' });
   }
 
-  const users = loadUsers();
-  const user = users[sessionUser.id];
+  let alreadyEnabled = false as boolean;
+  const user = await store.updateUser(sessionUser.id, (u) => {
+    if (u.twoFactorEnabled && u.twoFactorSecret) {
+      alreadyEnabled = true;
+      return false;
+    }
+    u.twoFactorPendingSecret = u.twoFactorPendingSecret || generateBase32Secret(10);
+    u.twoFactorPendingBackupCodes =
+      Array.isArray(u.twoFactorPendingBackupCodes) && u.twoFactorPendingBackupCodes.length > 0
+        ? u.twoFactorPendingBackupCodes
+        : generateBackupCodes(BACKUP_CODES_PER_SET);
+  });
   if (!user) {
     return res.status(404).json({ error: 'user_not_found' });
   }
-  if (user.twoFactorEnabled && user.twoFactorSecret) {
+  if (alreadyEnabled) {
     // Re-running setup must not reveal the active codes of an enabled 2FA.
     return res.status(409).json({ error: 'already_enabled' });
   }
 
-  const secret = user.twoFactorPendingSecret || generateBase32Secret(10);
-  const backupCodes =
-    Array.isArray(user.twoFactorPendingBackupCodes) && user.twoFactorPendingBackupCodes.length > 0
-      ? user.twoFactorPendingBackupCodes
-      : generateBackupCodes(BACKUP_CODES_PER_SET);
-
-  user.twoFactorPendingSecret = secret;
-  user.twoFactorPendingBackupCodes = backupCodes;
-  saveUsers(users);
-
+  const secret = user.twoFactorPendingSecret as string;
   const otpauthUrl = buildOtpAuthUri(user.username, secret, 'Внучок');
   // The code of the PENDING secret is still returned so the existing screen keeps working.
   // It does not weaken an active 2FA: setup is refused once 2FA is enabled.
@@ -1450,13 +1166,13 @@ app.post('/api/auth/2fa/setup', (req: Request, res: Response) => {
     secret,
     otpauthUrl,
     currentCode,
-    backupCodes,
+    backupCodes: user.twoFactorPendingBackupCodes,
   });
-});
+}));
 
 // Enable 2FA after verifying 6-digit code
-app.post('/api/auth/2fa/enable', (req: Request, res: Response) => {
-  const sessionUser = getSessionUser(req);
+app.post('/api/auth/2fa/enable', ah(async (req: Request, res: Response) => {
+  const sessionUser = await getSessionUser(req);
   if (!sessionUser) {
     return res.status(401).json({ error: 'unauthorized' });
   }
@@ -1467,28 +1183,35 @@ app.post('/api/auth/2fa/enable', (req: Request, res: Response) => {
     return res.status(400).json({ error: 'invalid_2fa_code' });
   }
 
-  const users = loadUsers();
-  const user = users[sessionUser.id];
-  if (!user || !user.twoFactorPendingSecret) {
+  let outcome = 'invalid' as 'ok' | 'not_initialized' | 'invalid';
+  const user = await store.updateUser(sessionUser.id, (u) => {
+    if (!u.twoFactorPendingSecret) {
+      outcome = 'not_initialized';
+      return false;
+    }
+    const pendingCodes =
+      Array.isArray(u.twoFactorPendingBackupCodes) && u.twoFactorPendingBackupCodes.length > 0
+        ? u.twoFactorPendingBackupCodes
+        : generateBackupCodes(BACKUP_CODES_PER_SET);
+    const check = checkSecondFactor(u.twoFactorPendingSecret, pendingCodes, cleanCode);
+    if (!check.ok) {
+      outcome = 'invalid';
+      return false;
+    }
+    u.twoFactorSecret = u.twoFactorPendingSecret;
+    delete u.twoFactorPendingSecret;
+    u.twoFactorEnabled = true;
+    // If a backup code was used to confirm, it is consumed like any other use.
+    u.twoFactorBackupCodes = check.remainingBackupCodes;
+    delete u.twoFactorPendingBackupCodes;
+    outcome = 'ok';
+  });
+  if (!user || outcome === 'not_initialized') {
     return res.status(400).json({ error: 'setup_not_initialized' });
   }
-
-  const pendingCodes =
-    Array.isArray(user.twoFactorPendingBackupCodes) && user.twoFactorPendingBackupCodes.length > 0
-      ? user.twoFactorPendingBackupCodes
-      : generateBackupCodes(BACKUP_CODES_PER_SET);
-  const check = checkSecondFactor(user.twoFactorPendingSecret, pendingCodes, cleanCode);
-  if (!check.ok) {
+  if (outcome !== 'ok') {
     return res.status(400).json({ error: 'invalid_2fa_code' });
   }
-
-  user.twoFactorSecret = user.twoFactorPendingSecret;
-  delete user.twoFactorPendingSecret;
-  user.twoFactorEnabled = true;
-  // If a backup code was used to confirm, it is consumed like any other use.
-  user.twoFactorBackupCodes = check.remainingBackupCodes;
-  delete user.twoFactorPendingBackupCodes;
-  saveUsers(users);
 
   return res.json({
     status: 'enabled',
@@ -1496,29 +1219,22 @@ app.post('/api/auth/2fa/enable', (req: Request, res: Response) => {
     user: serializePublicUser(user),
     recoveryToken: issueRecoveryToken(user),
   });
-});
+}));
 
 // 2FA status. Never returns the live code or stored backup codes (a stolen session must not
 // be enough to bypass the second factor); only how many backup codes are left.
-app.get('/api/auth/2fa/info', (req: Request, res: Response) => {
-  const sessionUser = getSessionUser(req);
-  if (!sessionUser) {
+app.get('/api/auth/2fa/info', ah(async (req: Request, res: Response) => {
+  const user = await getSessionUser(req);
+  if (!user) {
     return res.status(401).json({ error: 'unauthorized' });
   }
-
-  const users = loadUsers();
-  const user = users[sessionUser.id];
-  if (!user) {
-    return res.status(404).json({ error: 'user_not_found' });
-  }
-
   return res.json({
     twoFactorEnabled: Boolean(user.twoFactorEnabled),
     backupCodes: [],
     backupCodesRemaining: (user.twoFactorBackupCodes || []).length,
     currentCode: null,
   });
-});
+}));
 
 /** Re-authentication for sensitive 2FA operations: password AND a valid second factor. */
 function reauthWithPasswordAndCode(
@@ -1538,8 +1254,8 @@ function reauthWithPasswordAndCode(
 }
 
 // Disable 2FA — requires the password and a current code (or an unused backup code)
-app.post('/api/auth/2fa/disable', (req: Request, res: Response) => {
-  const sessionUser = getSessionUser(req);
+app.post('/api/auth/2fa/disable', ah(async (req: Request, res: Response) => {
+  const sessionUser = await getSessionUser(req);
   if (!sessionUser) {
     return res.status(401).json({ error: 'unauthorized' });
   }
@@ -1547,70 +1263,86 @@ app.post('/api/auth/2fa/disable', (req: Request, res: Response) => {
     return res.status(429).json({ error: 'rate_limited' });
   }
 
-  const users = loadUsers();
-  const user = users[sessionUser.id];
+  const { password, code } = req.body || {};
+  let failure = null as string | null;
+  let wasEnabled = true as boolean;
+  const user = await store.updateUser(sessionUser.id, (u) => {
+    if (!u.twoFactorEnabled || !u.twoFactorSecret) {
+      wasEnabled = false;
+      return false;
+    }
+    const reauth = reauthWithPasswordAndCode(u, password, code);
+    if (!reauth.ok) {
+      failure = reauth.error;
+      return false;
+    }
+    u.twoFactorEnabled = false;
+    delete u.twoFactorSecret;
+    delete u.twoFactorPendingSecret;
+    delete u.twoFactorBackupCodes;
+    delete u.twoFactorPendingBackupCodes;
+  });
   if (!user) {
     return res.status(404).json({ error: 'user_not_found' });
   }
-  if (!user.twoFactorEnabled || !user.twoFactorSecret) {
+  if (!wasEnabled) {
     return res.json({ status: 'disabled', user: serializePublicUser(user) });
   }
-
-  const { password, code } = req.body || {};
-  const reauth = reauthWithPasswordAndCode(user, password, code);
-  if (!reauth.ok) {
-    return res.status(reauth.error === 'reauth_required' ? 400 : 403).json({
-      error: reauth.error,
+  if (failure) {
+    return res.status(failure === 'reauth_required' ? 400 : 403).json({
+      error: failure,
       message: 'Для отключения двухфакторной защиты введите пароль и код из приложения или резервный код.',
     });
   }
-
-  user.twoFactorEnabled = false;
-  delete user.twoFactorSecret;
-  delete user.twoFactorPendingSecret;
-  delete user.twoFactorBackupCodes;
-  delete user.twoFactorPendingBackupCodes;
-  saveUsers(users);
 
   return res.json({
     status: 'disabled',
     user: serializePublicUser(user),
     recoveryToken: issueRecoveryToken(user),
   });
-});
+}));
 
 // Issue a fresh set of backup codes — requires the password and a valid second factor
-app.post('/api/auth/2fa/backup-codes', (req: Request, res: Response) => {
-  const sessionUser = getSessionUser(req);
+app.post('/api/auth/2fa/backup-codes', ah(async (req: Request, res: Response) => {
+  const sessionUser = await getSessionUser(req);
   if (!sessionUser) {
     return res.status(401).json({ error: 'unauthorized' });
   }
   if (!checkRateLimit(`2fa-reauth:${sessionUser.id}`, 5, 15 * 60 * 1000)) {
     return res.status(429).json({ error: 'rate_limited' });
   }
-  const users = loadUsers();
-  const user = users[sessionUser.id];
-  if (!user || !user.twoFactorEnabled || !user.twoFactorSecret) {
+  const { password, code } = req.body || {};
+  let failure = null as string | null;
+  let fresh = [] as string[];
+  const user = await store.updateUser(sessionUser.id, (u) => {
+    if (!u.twoFactorEnabled || !u.twoFactorSecret) {
+      failure = 'two_factor_not_enabled';
+      return false;
+    }
+    const reauth = reauthWithPasswordAndCode(u, password, code);
+    if (!reauth.ok) {
+      failure = reauth.error;
+      return false;
+    }
+    fresh = generateBackupCodes(BACKUP_CODES_PER_SET);
+    u.twoFactorBackupCodes = fresh;
+  });
+  if (!user || failure === 'two_factor_not_enabled') {
     return res.status(400).json({ error: 'two_factor_not_enabled' });
   }
-  const { password, code } = req.body || {};
-  const reauth = reauthWithPasswordAndCode(user, password, code);
-  if (!reauth.ok) {
-    return res.status(reauth.error === 'reauth_required' ? 400 : 403).json({ error: reauth.error });
+  if (failure) {
+    return res.status(failure === 'reauth_required' ? 400 : 403).json({ error: failure });
   }
-  const fresh = generateBackupCodes(BACKUP_CODES_PER_SET);
-  user.twoFactorBackupCodes = fresh;
-  saveUsers(users);
   return res.json({
     status: 'ok',
     backupCodes: fresh,
     backupCodesRemaining: fresh.length,
     recoveryToken: issueRecoveryToken(user),
   });
-});
+}));
 
-app.get('/api/auth/me', (req: Request, res: Response) => {
-  const user = getSessionUser(req);
+app.get('/api/auth/me', ah(async (req: Request, res: Response) => {
+  const user = await getSessionUser(req);
   if (!user) {
     return res.json({ user: null });
   }
@@ -1618,17 +1350,12 @@ app.get('/api/auth/me', (req: Request, res: Response) => {
     user: serializePublicUser(user),
     recoveryToken: issueRecoveryToken(user),
   });
-});
+}));
 
-app.post('/api/auth/sync-profile', (req: Request, res: Response) => {
-  const sessionUser = getSessionUser(req);
+app.post('/api/auth/sync-profile', ah(async (req: Request, res: Response) => {
+  const sessionUser = await getSessionUser(req);
   if (!sessionUser) {
     return res.status(401).json({ error: 'unauthorized' });
-  }
-  const users = loadUsers();
-  const current = users[sessionUser.id];
-  if (!current) {
-    return res.status(404).json({ error: 'user_not_found' });
   }
 
   const {
@@ -1642,7 +1369,7 @@ app.post('/api/auth/sync-profile', (req: Request, res: Response) => {
     scamChecksCount,
     notifications,
   } = req.body || {};
-  // Bounded profile: rejects oversized payloads instead of growing users.json without limit.
+  // Bounded profile: rejects oversized payloads instead of growing storage without limit.
   if (
     (settings !== undefined && settings !== null && (!isPlainObject(settings) || jsonSize(settings) > 16 * 1024)) ||
     (reminders !== undefined && jsonSize(reminders) > 64 * 1024) ||
@@ -1651,148 +1378,100 @@ app.post('/api/auth/sync-profile', (req: Request, res: Response) => {
   ) {
     return res.status(413).json({ error: 'payload_too_large' });
   }
-  if (settings && typeof settings === 'object') {
-    current.settings = {
-      ...(current.settings || {}),
-      ...settings,
-    };
-  }
-  if (Array.isArray(completedLessons)) {
-    current.completedLessons = completedLessons
-      .filter((id: unknown) => typeof id === 'string')
-      .slice(0, 100);
-  }
-  if (Array.isArray(reminders)) {
-    current.reminders = reminders.slice(0, 100);
-  }
-  if (Array.isArray(readInstructionIds)) {
-    current.readInstructionIds = readInstructionIds
-      .filter((id: unknown) => typeof id === 'string')
-      .slice(0, 200);
-  }
-  if (Array.isArray(completedQuizIds)) {
-    current.completedQuizIds = completedQuizIds
-      .filter((id: unknown) => typeof id === 'string')
-      .slice(0, 100);
-  }
-  if (Array.isArray(lessonHistory)) {
-    current.lessonHistory = lessonHistory.slice(0, 100);
-  }
-  if (typeof visitedVinniChat === 'boolean') {
-    current.visitedVinniChat = visitedVinniChat;
-  }
-  if (typeof scamChecksCount === 'number') {
-    current.scamChecksCount = Math.max(0, Math.min(10000, scamChecksCount));
-  }
-  if (Array.isArray(notifications)) {
-    current.notifications = notifications.slice(0, 80);
-  }
 
-  saveUsers(users);
+  const current = await store.updateUser(sessionUser.id, (u) => {
+    if (settings && typeof settings === 'object') {
+      u.settings = { ...(u.settings || {}), ...settings };
+    }
+    if (Array.isArray(completedLessons)) {
+      u.completedLessons = completedLessons.filter((id: unknown) => typeof id === 'string').slice(0, 100);
+    }
+    if (Array.isArray(reminders)) {
+      u.reminders = reminders.slice(0, 100);
+    }
+    if (Array.isArray(readInstructionIds)) {
+      u.readInstructionIds = readInstructionIds.filter((id: unknown) => typeof id === 'string').slice(0, 200);
+    }
+    if (Array.isArray(completedQuizIds)) {
+      u.completedQuizIds = completedQuizIds.filter((id: unknown) => typeof id === 'string').slice(0, 100);
+    }
+    if (Array.isArray(lessonHistory)) {
+      u.lessonHistory = lessonHistory.slice(0, 100);
+    }
+    if (typeof visitedVinniChat === 'boolean') {
+      u.visitedVinniChat = visitedVinniChat;
+    }
+    if (typeof scamChecksCount === 'number') {
+      u.scamChecksCount = Math.max(0, Math.min(10000, scamChecksCount));
+    }
+    if (Array.isArray(notifications)) {
+      u.notifications = notifications.slice(0, 80);
+    }
+  });
+  if (!current) {
+    return res.status(404).json({ error: 'user_not_found' });
+  }
   return res.json({ status: 'ok', user: serializePublicUser(current) });
-});
+}));
 
-app.post('/api/auth/logout', (req: Request, res: Response) => {
-  const token = req.cookies?.vnuchok_session || req.headers.authorization?.replace('Bearer ', '');
+app.post('/api/auth/logout', ah(async (req: Request, res: Response) => {
+  const token = sessionTokenOf(req);
   if (token) {
-    activeSessions.delete(token);
-    saveSessions();
+    await store.deleteSession(token);
   }
   res.clearCookie('vnuchok_session');
   return res.json({ status: 'ok' });
-});
+}));
 
-app.post('/api/auth/favorites/toggle', (req: Request, res: Response) => {
-  const user = getSessionUser(req);
+app.post('/api/auth/favorites/toggle', ah(async (req: Request, res: Response) => {
+  const user = await getSessionUser(req);
   if (!user) {
     return res.status(401).json({ error: 'unauthorized' });
   }
   const { instructionId } = req.body || {};
-  if (!instructionId || typeof instructionId !== 'string') {
+  if (!instructionId || typeof instructionId !== 'string' || instructionId.length > 200) {
     return res.status(400).json({ error: 'invalid_id' });
   }
-
-  const users = loadUsers();
-  const current = users[user.id];
+  const current = await store.updateUser(user.id, (u) => {
+    const favorites = Array.isArray(u.favorites) ? u.favorites : [];
+    const idx = favorites.indexOf(instructionId);
+    if (idx !== -1) favorites.splice(idx, 1);
+    else favorites.push(instructionId);
+    u.favorites = favorites.slice(0, 500);
+  });
   if (!current) {
     return res.status(404).json({ error: 'user_not_found' });
   }
-
-  current.favorites = current.favorites || [];
-  const idx = current.favorites.indexOf(instructionId);
-  if (idx !== -1) {
-    current.favorites.splice(idx, 1);
-  } else {
-    current.favorites.push(instructionId);
-  }
-
-  saveUsers(users);
   return res.json({ favorites: current.favorites });
-});
+}));
 
-app.delete('/api/auth/account', (req: Request, res: Response) => {
-  const user = getSessionUser(req);
+app.delete('/api/auth/account', ah(async (req: Request, res: Response) => {
+  const user = await getSessionUser(req);
   if (!user) {
     return res.status(401).json({ error: 'unauthorized' });
   }
-
-  // Delete user from users file
-  const users = loadUsers();
-  delete users[user.id];
-  saveUsers(users);
-  // Remember that this id was deleted, so a recovery token cannot bring the account back.
-  addTombstone(user.id);
-
-  // Remove video rooms hosted by this user
-  saveVideoRooms(loadVideoRooms().filter((r) => r.hostUserId !== user.id));
-
-  // Delete all conversations belonging to this user
-  const convos = loadConversations();
-  const filtered = convos.filter((c) => c.userId !== user.id);
-  saveConversations(filtered);
-
-  // Remove user's family links
-  const familyLinks = loadFamilyLinks().filter(
-    (l) => l.primaryUserId !== user.id && l.helperUserId !== user.id
-  );
-  saveFamilyLinks(familyLinks);
-
-  // Delete all active sessions for this user
-  for (const [t, sess] of activeSessions.entries()) {
-    if (sess.userId === user.id) {
-      activeSessions.delete(t);
-    }
-  }
-  saveSessions();
+  // One atomic operation: account, sessions, conversations, family links, video rooms and the
+  // health diary are removed, and a tombstone prevents restoring the id with a recovery token.
+  await store.deleteUserCascade(user.id, sha256Hex(user.id));
   res.clearCookie('vnuchok_session');
-
   return res.json({ status: 'deleted' });
-});
+}));
 
 // ----------------- Семейный круг (Family Circle) API -----------------
-app.get('/api/family/links', (req: Request, res: Response) => {
-  const user = getSessionUser(req);
+app.get('/api/family/links', ah(async (req: Request, res: Response) => {
+  const user = await getSessionUser(req);
   if (!user) {
     return res.json({ links: [] });
   }
-  const all = loadFamilyLinks();
-  const userLinks = all.filter(
-    (l) =>
-      l.status !== 'revoked' &&
-      (l.primaryUserId === user.id || l.helperUserId === user.id)
-  );
-  return res.json({ links: userLinks });
-});
+  return res.json({ links: await store.listFamilyLinksForUser(user.id) });
+}));
 
-app.post('/api/family/invite', (req: Request, res: Response) => {
-  const user = getSessionUser(req);
+app.post('/api/family/invite', ah(async (req: Request, res: Response) => {
+  const user = await getSessionUser(req);
   if (!user) {
     return res.status(401).json({ error: 'unauthorized', message: 'Войдите в аккаунт, чтобы создать семейное приглашение.' });
   }
-  const all = loadFamilyLinks();
-  const existingPending = all.find(
-    (l) => l.primaryUserId === user.id && l.status === 'pending'
-  );
+  const existingPending = await store.findPendingInviteByPrimary(user.id);
   if (existingPending) {
     return res.json({ status: 'ok', link: existingPending });
   }
@@ -1818,13 +1497,12 @@ app.post('/api/family/invite', (req: Request, res: Response) => {
     createdAt: now,
     updatedAt: now,
   };
-  all.unshift(newLink);
-  saveFamilyLinks(all);
+  await store.createFamilyLink(newLink);
   return res.json({ status: 'ok', link: newLink });
-});
+}));
 
-app.post('/api/family/accept', (req: Request, res: Response) => {
-  const user = getSessionUser(req);
+app.post('/api/family/accept', ah(async (req: Request, res: Response) => {
+  const user = await getSessionUser(req);
   if (!user) {
     return res.status(401).json({ error: 'unauthorized', message: 'Войдите в свой аккаунт, чтобы принять приглашение родственника.' });
   }
@@ -1847,37 +1525,28 @@ app.post('/api/family/accept', (req: Request, res: Response) => {
     return res.status(400).json({ error: 'invalid_code', message: 'Укажите код приглашения (например, FAM-1A2B3C).' });
   }
 
-  const all = loadFamilyLinks();
-  const target = all.find(
-    (l) => l.inviteCode.toUpperCase() === rawCode && l.status === 'pending'
-  );
-  if (!target) {
+  const result = await store.acceptFamilyInvite(rawCode, user.id, user.username, Date.now());
+  if (result.status === 'not_found') {
     return res.status(404).json({ error: 'not_found', message: 'Приглашение не найдено или уже было использовано.' });
   }
-  if (target.primaryUserId === user.id) {
+  if (result.status === 'self_invite') {
     return res.status(400).json({ error: 'self_invite', message: 'Нельзя привязать свой собственный аккаунт к самому себе.' });
   }
+  return res.json({ status: 'ok', link: result.link });
+}));
 
-  target.helperUserId = user.id;
-  target.helperUsername = user.username;
-  target.status = 'active';
-  target.updatedAt = Date.now();
-  saveFamilyLinks(all);
-  return res.json({ status: 'ok', link: target });
-});
-
-app.patch('/api/family/links/:id/permissions', (req: Request, res: Response) => {
-  const user = getSessionUser(req);
+app.patch('/api/family/links/:id/permissions', ah(async (req: Request, res: Response) => {
+  const user = await getSessionUser(req);
   if (!user) {
     return res.status(401).json({ error: 'unauthorized' });
   }
-  const all = loadFamilyLinks();
-  const link = all.find((l) => l.id === req.params.id && l.status !== 'revoked');
-  if (!link) {
+  const linkId = String(req.params.id);
+  const existing = await store.getFamilyLink(linkId);
+  if (!existing || existing.status === 'revoked') {
     return res.status(404).json({ error: 'not_found' });
   }
   // Only primary user can manage permissions
-  if (link.primaryUserId !== user.id) {
+  if (existing.primaryUserId !== user.id) {
     return res.status(403).json({
       error: 'forbidden',
       message: 'Только основной пользователь может изменять разрешения семейного доступа.',
@@ -1891,37 +1560,30 @@ app.patch('/api/family/links/:id/permissions', (req: Request, res: Response) => 
     allowSendTips,
     helperRole,
   } = req.body || {};
-  if (typeof allowAccessibilitySettings === 'boolean') {
-    link.permissions.allowAccessibilitySettings = allowAccessibilitySettings;
-  }
-  if (typeof allowShareInstructions === 'boolean') {
-    link.permissions.allowShareInstructions = allowShareInstructions;
-  }
-  if (typeof allowSharedReminders === 'boolean') {
-    link.permissions.allowSharedReminders = allowSharedReminders;
-  }
-  if (typeof allowSendTips === 'boolean') {
-    link.permissions.allowSendTips = allowSendTips;
-  }
-  if (helperRole === 'helper' || helperRole === 'coordinator') {
-    link.helperRole = helperRole;
-  }
-  link.updatedAt = Date.now();
-  saveFamilyLinks(all);
+  const link = await store.updateFamilyLink(linkId, (l) => {
+    // Re-checked under the lock (the link might have been revoked meanwhile).
+    if (l.status === 'revoked' || l.primaryUserId !== user.id) return false;
+    if (typeof allowAccessibilitySettings === 'boolean') l.permissions.allowAccessibilitySettings = allowAccessibilitySettings;
+    if (typeof allowShareInstructions === 'boolean') l.permissions.allowShareInstructions = allowShareInstructions;
+    if (typeof allowSharedReminders === 'boolean') l.permissions.allowSharedReminders = allowSharedReminders;
+    if (typeof allowSendTips === 'boolean') l.permissions.allowSendTips = allowSendTips;
+    if (helperRole === 'helper' || helperRole === 'coordinator') l.helperRole = helperRole;
+    l.updatedAt = Date.now();
+  });
   return res.json({ status: 'ok', link });
-});
+}));
 
-app.post('/api/family/links/:id/share', (req: Request, res: Response) => {
-  const user = getSessionUser(req);
+app.post('/api/family/links/:id/share', ah(async (req: Request, res: Response) => {
+  const user = await getSessionUser(req);
   if (!user) {
     return res.status(401).json({ error: 'unauthorized' });
   }
-  const all = loadFamilyLinks();
-  const link = all.find((l) => l.id === req.params.id && l.status === 'active');
-  if (!link) {
+  const linkId = String(req.params.id);
+  const existing = await store.getFamilyLink(linkId);
+  if (!existing || existing.status !== 'active') {
     return res.status(404).json({ error: 'not_found' });
   }
-  if (link.primaryUserId !== user.id && link.helperUserId !== user.id) {
+  if (existing.primaryUserId !== user.id && existing.helperUserId !== user.id) {
     return res.status(403).json({ error: 'forbidden' });
   }
   const {
@@ -1939,25 +1601,22 @@ app.post('/api/family/links/:id/share', (req: Request, res: Response) => {
     ? type
     : 'instruction';
 
-  if (link.helperUserId === user.id) {
-    if (cleanType === 'instruction' && !link.permissions.allowShareInstructions) {
-      return res.status(403).json({
-        error: 'permission_denied',
-        message: 'Основной пользователь отключил разрешение на отправку инструкций.',
-      });
+  const permissionError = (l: StoredFamilyLink): string | null => {
+    if (l.helperUserId !== user.id) return null;
+    if (cleanType === 'instruction' && !l.permissions.allowShareInstructions) {
+      return 'Основной пользователь отключил разрешение на отправку инструкций.';
     }
-    if (cleanType === 'reminder' && link.permissions.allowSharedReminders === false) {
-      return res.status(403).json({
-        error: 'permission_denied',
-        message: 'Основной пользователь отключил разрешение на семейные напоминания.',
-      });
+    if (cleanType === 'reminder' && l.permissions.allowSharedReminders === false) {
+      return 'Основной пользователь отключил разрешение на семейные напоминания.';
     }
-    if ((cleanType === 'tip' || cleanType === 'link' || cleanType === 'lesson') && link.permissions.allowSendTips === false) {
-      return res.status(403).json({
-        error: 'permission_denied',
-        message: 'Основной пользователь отключил разрешение на отправку подсказок и ссылок.',
-      });
+    if ((cleanType === 'tip' || cleanType === 'link' || cleanType === 'lesson') && l.permissions.allowSendTips === false) {
+      return 'Основной пользователь отключил разрешение на отправку подсказок и ссылок.';
     }
+    return null;
+  };
+  const denied = permissionError(existing);
+  if (denied) {
+    return res.status(403).json({ error: 'permission_denied', message: denied });
   }
 
   if (!title) {
@@ -1977,76 +1636,92 @@ app.post('/api/family/links/:id/share', (req: Request, res: Response) => {
   }
 
   const itemId = `fitem_${Date.now()}_${crypto.randomBytes(2).toString('hex')}`;
-  link.sharedInstructions.unshift({
-    id: itemId,
-    type: cleanType,
-    instructionId: sanitizeText(String(instructionId || itemId), 100),
-    title: sanitizeText(String(title), 200),
-    sharedBy: user.username,
-    note: note ? sanitizeText(String(note), 400) : undefined,
-    externalUrl: externalUrl ? sanitizeText(String(externalUrl), 300) : undefined,
-    lessonId: lessonId ? sanitizeText(String(lessonId), 100) : undefined,
-    reminderDate: reminderDate ? sanitizeText(String(reminderDate), 40) : undefined,
-    reminderTime: reminderTime ? sanitizeText(String(reminderTime), 20) : undefined,
-    status: 'pending',
-    sharedAt: Date.now(),
+  let raceDenied = false as boolean;
+  const link = await store.updateFamilyLink(linkId, (l) => {
+    // Membership and permissions are re-checked under the lock.
+    if (l.status !== 'active' || (l.primaryUserId !== user.id && l.helperUserId !== user.id) || permissionError(l)) {
+      raceDenied = true;
+      return false;
+    }
+    l.sharedInstructions.unshift({
+      id: itemId,
+      type: cleanType,
+      instructionId: sanitizeText(String(instructionId || itemId), 100),
+      title: sanitizeText(String(title), 200),
+      sharedBy: user.username,
+      note: note ? sanitizeText(String(note), 400) : undefined,
+      externalUrl: externalUrl ? sanitizeText(String(externalUrl), 300) : undefined,
+      lessonId: lessonId ? sanitizeText(String(lessonId), 100) : undefined,
+      reminderDate: reminderDate ? sanitizeText(String(reminderDate), 40) : undefined,
+      reminderTime: reminderTime ? sanitizeText(String(reminderTime), 20) : undefined,
+      status: 'pending',
+      sharedAt: Date.now(),
+    });
+    l.sharedInstructions = l.sharedInstructions.slice(0, 40);
+    l.updatedAt = Date.now();
   });
-  link.sharedInstructions = link.sharedInstructions.slice(0, 40);
-  link.updatedAt = Date.now();
-  saveFamilyLinks(all);
+  if (!link || raceDenied) {
+    return res.status(403).json({ error: 'forbidden' });
+  }
   return res.json({ status: 'ok', link });
-});
+}));
 
-app.post('/api/family/links/:id/respond', (req: Request, res: Response) => {
-  const user = getSessionUser(req);
+app.post('/api/family/links/:id/respond', ah(async (req: Request, res: Response) => {
+  const user = await getSessionUser(req);
   if (!user) {
     return res.status(401).json({ error: 'unauthorized' });
   }
-  const all = loadFamilyLinks();
-  const link = all.find((l) => l.id === req.params.id && l.status === 'active');
-  if (!link) {
+  const linkId = String(req.params.id);
+  const existing = await store.getFamilyLink(linkId);
+  if (!existing || existing.status !== 'active') {
     return res.status(404).json({ error: 'not_found' });
   }
-  if (link.primaryUserId !== user.id && link.helperUserId !== user.id) {
+  if (existing.primaryUserId !== user.id && existing.helperUserId !== user.id) {
     return res.status(403).json({ error: 'forbidden' });
   }
   const { itemId, decision } = req.body || {};
   if (!itemId || !['accepted', 'declined'].includes(decision)) {
     return res.status(400).json({ error: 'invalid_payload' });
   }
-  const targetItem = link.sharedInstructions.find(
-    (it) => it.id === itemId || it.instructionId === itemId
-  );
-  // Only the recipient decides; the sender cannot accept their own suggestion on the other person's behalf.
-  if (targetItem && normalizeUsernameLookup(targetItem.sharedBy) === normalizeUsernameLookup(user.username)) {
+  let ownItem = false as boolean;
+  const link = await store.updateFamilyLink(linkId, (l) => {
+    if (l.status !== 'active' || (l.primaryUserId !== user.id && l.helperUserId !== user.id)) return false;
+    const targetItem = l.sharedInstructions.find((it) => it.id === itemId || it.instructionId === itemId);
+    if (!targetItem) return false;
+    // Only the recipient decides; the sender cannot accept their own suggestion on the other person's behalf.
+    if (normalizeUsernameLookup(targetItem.sharedBy) === normalizeUsernameLookup(user.username)) {
+      ownItem = true;
+      return false;
+    }
+    targetItem.status = decision;
+    l.updatedAt = Date.now();
+  });
+  if (ownItem) {
     return res.status(403).json({ error: 'forbidden', message: 'Решение принимает получатель.' });
   }
-  if (targetItem) {
-    targetItem.status = decision;
-    link.updatedAt = Date.now();
-    saveFamilyLinks(all);
-  }
   return res.json({ status: 'ok', link });
-});
+}));
 
-app.post('/api/family/links/:id/revoke', (req: Request, res: Response) => {
-  const user = getSessionUser(req);
+app.post('/api/family/links/:id/revoke', ah(async (req: Request, res: Response) => {
+  const user = await getSessionUser(req);
   if (!user) {
     return res.status(401).json({ error: 'unauthorized' });
   }
-  const all = loadFamilyLinks();
-  const link = all.find((l) => l.id === req.params.id);
-  if (!link) {
+  const linkId = String(req.params.id);
+  const existing = await store.getFamilyLink(linkId);
+  if (!existing) {
     return res.status(404).json({ error: 'not_found' });
   }
-  if (link.primaryUserId !== user.id && link.helperUserId !== user.id) {
+  if (existing.primaryUserId !== user.id && existing.helperUserId !== user.id) {
     return res.status(403).json({ error: 'forbidden' });
   }
-  link.status = 'revoked';
-  link.updatedAt = Date.now();
-  saveFamilyLinks(all);
+  await store.updateFamilyLink(linkId, (l) => {
+    if (l.primaryUserId !== user.id && l.helperUserId !== user.id) return false;
+    l.status = 'revoked';
+    l.updatedAt = Date.now();
+  });
   return res.json({ status: 'revoked' });
-});
+}));
 
 // ----------------- API Telemetry Middleware -----------------
 app.use('/api', (req: Request, res: Response, next: NextFunction) => {
@@ -2143,45 +1818,6 @@ app.get('/api/weather', async (req: Request, res: Response) => {
 });
 
 // ----------------- Семейные видеовстречи (Stage 7: Family Video Meetings) -----------------
-interface StoredVideoRoom {
-  id: string;
-  roomCode: string;
-  title: string;
-  hostUsername: string;
-  hostUserId?: string;
-  jitsiRoomName: string;
-  jitsiUrl: string;
-  createdAt: number;
-}
-
-function loadVideoRooms(): StoredVideoRoom[] {
-  try {
-    if (fs.existsSync(VIDEO_ROOMS_FILE)) {
-      return JSON.parse(fs.readFileSync(VIDEO_ROOMS_FILE, 'utf-8'));
-    }
-  } catch {}
-  return [];
-}
-
-function saveVideoRooms(rooms: StoredVideoRoom[]) {
-  try {
-    const temp = `${VIDEO_ROOMS_FILE}.tmp`;
-    fs.writeFileSync(temp, JSON.stringify(rooms.slice(0, 100), null, 2), 'utf-8');
-    fs.renameSync(temp, VIDEO_ROOMS_FILE);
-  } catch {}
-}
-
-/** Ids of people connected to the user through an ACTIVE family link (including the user). */
-function familyCircleUserIds(userId: string): Set<string> {
-  const ids = new Set<string>([userId]);
-  for (const l of loadFamilyLinks()) {
-    if (l.status !== 'active') continue;
-    if (l.primaryUserId === userId && l.helperUserId) ids.add(l.helperUserId);
-    if (l.helperUserId === userId) ids.add(l.primaryUserId);
-  }
-  return ids;
-}
-
 /** Public shape of a room: no internal user ids; joinUrl/hostName are the names the UI reads. */
 function serializeVideoRoom(r: StoredVideoRoom) {
   return {
@@ -2198,22 +1834,18 @@ function serializeVideoRoom(r: StoredVideoRoom) {
 }
 
 // Only the signed-in person's own rooms and rooms of their active family circle are listed.
-app.get('/api/family/video-rooms', (req: Request, res: Response) => {
-  const sessionUser = getSessionUser(req);
+app.get('/api/family/video-rooms', ah(async (req: Request, res: Response) => {
+  const sessionUser = await getSessionUser(req);
   if (!sessionUser) {
     return res.status(401).json({ error: 'unauthorized', rooms: [] });
   }
-  const circle = familyCircleUserIds(sessionUser.id);
-  const rooms = loadVideoRooms()
-    .filter((r) => Boolean(r.hostUserId) && circle.has(r.hostUserId as string))
-    .sort((a, b) => b.createdAt - a.createdAt)
-    .slice(0, 20)
-    .map(serializeVideoRoom);
+  const circle = await store.activeCircleUserIds(sessionUser.id);
+  const rooms = (await store.listVideoRoomsByHosts([...circle], 20)).map(serializeVideoRoom);
   return res.json({ status: 'ok', rooms });
-});
+}));
 
-app.post('/api/family/video-rooms', (req: Request, res: Response) => {
-  const sessionUser = getSessionUser(req);
+app.post('/api/family/video-rooms', ah(async (req: Request, res: Response) => {
+  const sessionUser = await getSessionUser(req);
   if (!sessionUser) {
     return res.status(401).json({
       error: 'unauthorized',
@@ -2240,32 +1872,28 @@ app.post('/api/family/video-rooms', (req: Request, res: Response) => {
     jitsiUrl: `https://meet.jit.si/${jitsiRoomName}`,
     createdAt: Date.now(),
   };
-  const all = loadVideoRooms();
-  all.unshift(room);
-  saveVideoRooms(all);
+  await store.createVideoRoom(room);
   return res.json({ status: 'ok', room: serializeVideoRoom(room) });
-});
+}));
 
 // ----------------- Центр предложений и Обратной связи 10.0 API -----------------
-app.get('/api/suggestions', (_req: Request, res: Response) => {
+app.get('/api/suggestions', ah(async (_req: Request, res: Response) => {
   // Public suggestions list NEVER exposes private user tickets or screenshots of other users
-  const items = loadSuggestions()
+  const items = (await listSuggestionsOrDefaults())
     .filter((item: any) => !item.isPrivateTicket)
     .map((item: any) => ({
       ...item,
       ownerClientToken: undefined,
       // Internal account ids are not published in the public list.
       userId: undefined,
-    }))
-    .sort((a, b) => b.createdAt - a.createdAt);
+    }));
   return res.json({ items });
-});
+}));
 
-app.get('/api/feedback-tickets/mine', (req: Request, res: Response) => {
-  const sessionUser = getSessionUser(req);
+app.get('/api/feedback-tickets/mine', ah(async (req: Request, res: Response) => {
+  const sessionUser = await getSessionUser(req);
   const clientToken = String(req.headers['x-feedback-token'] || req.query.clientToken || '').trim();
-  const all = loadSuggestions();
-  const mine = all
+  const mine = (await listSuggestionsOrDefaults())
     .filter((item: any) => {
       if (isAdminUser(sessionUser)) return true;
       if (sessionUser?.id && item.userId && item.userId === sessionUser.id) return true;
@@ -2275,14 +1903,13 @@ app.get('/api/feedback-tickets/mine', (req: Request, res: Response) => {
     .map((item: any) => ({
       ...item,
       ownerClientToken: undefined,
-    }))
-    .sort((a, b) => b.createdAt - a.createdAt);
+    }));
 
   return res.json({ items: mine });
-});
+}));
 
-app.post('/api/suggestions', (req: Request, res: Response) => {
-  const clientIp = req.ip || req.socket.remoteAddress || 'unknown';
+app.post('/api/suggestions', ah(async (req: Request, res: Response) => {
+  const clientIp = clientIpOf(req);
   if (!checkRateLimit(`sug:${clientIp}`, 12, 60000)) {
     return res.status(429).json({
       error: 'rate_limited',
@@ -2290,7 +1917,7 @@ app.post('/api/suggestions', (req: Request, res: Response) => {
     });
   }
 
-  const sessionUser = getSessionUser(req);
+  const sessionUser = await getSessionUser(req);
   const {
     category,
     title,
@@ -2326,8 +1953,7 @@ app.post('/api/suggestions', (req: Request, res: Response) => {
       ? screenshotDataUrl
       : undefined;
 
-  const items = loadSuggestions();
-  const entry: any = {
+  const entry: StoredSuggestion = {
     id: `sug_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
     category: cleanCategory,
     title: cleanTitle,
@@ -2343,13 +1969,14 @@ app.post('/api/suggestions', (req: Request, res: Response) => {
     updatedAt: Date.now(),
   };
 
-  items.unshift(entry);
-  saveSuggestions(items.slice(0, 300));
+  // The built-in examples become real rows on the first write (as the JSON format always did).
+  await store.ensureSuggestionsSeeded(DEFAULT_SUGGESTIONS);
+  await store.createSuggestion(entry, 300);
   return res.json({ status: 'ok', item: { ...entry, ownerClientToken: undefined } });
-});
+}));
 
-app.post('/api/suggestions/claim-admin', (req: Request, res: Response) => {
-  const sessionUser = getSessionUser(req);
+app.post('/api/suggestions/claim-admin', ah(async (req: Request, res: Response) => {
+  const sessionUser = await getSessionUser(req);
   if (!sessionUser) {
     return res.status(401).json({ error: 'unauthorized', message: 'Сначала войдите в свой аккаунт.' });
   }
@@ -2380,56 +2007,54 @@ app.post('/api/suggestions/claim-admin', (req: Request, res: Response) => {
     recordPlatformEvent('auth_error', 'Неудачная попытка подтверждения кода администратора', '/api/suggestions/claim-admin');
     return res.status(403).json({ error: 'invalid_admin_code', message: 'Неверный код владельца проекта.' });
   }
-  const users = loadUsers();
-  const current = users[sessionUser.id];
+  const current = await store.updateUser(sessionUser.id, (u) => {
+    u.isAdmin = true;
+    u.adminGrantedAt = Date.now();
+  });
   if (!current) {
     return res.status(404).json({ error: 'user_not_found' });
   }
-  current.isAdmin = true;
-  current.adminGrantedAt = Date.now();
-  saveUsers(users);
   recordPlatformEvent('system_info', `Подтверждены права администратора для пользователя ${current.username}`, '/api/suggestions/claim-admin');
   return res.json({ status: 'ok', user: serializePublicUser(current) });
-});
+}));
 
-app.patch('/api/suggestions/:id', (req: Request, res: Response) => {
-  const sessionUser = getSessionUser(req);
+app.patch('/api/suggestions/:id', ah(async (req: Request, res: Response) => {
+  const sessionUser = await getSessionUser(req);
   if (!sessionUser || !isAdminUser(sessionUser)) {
     return res.status(403).json({
       error: 'forbidden',
       message: 'Доступ запрещён: требуется подтверждённая роль администратора на сервере.',
     });
   }
-  const items = loadSuggestions();
-  const target: any = items.find((i) => i.id === req.params.id);
+  const { status, adminNote } = req.body || {};
+  await store.ensureSuggestionsSeeded(DEFAULT_SUGGESTIONS);
+  const target = await store.updateSuggestion(String(req.params.id), (s) => {
+    if (['new', 'accepted', 'in_progress', 'resolved', 'planned', 'implemented', 'rejected'].includes(status)) {
+      s.status = status;
+    }
+    if (typeof adminNote === 'string') {
+      s.adminNote = sanitizeText(adminNote, 400);
+    }
+    s.updatedAt = Date.now();
+  });
   if (!target) {
     return res.status(404).json({ error: 'not_found' });
   }
-  const { status, adminNote } = req.body || {};
-  if (['new', 'accepted', 'in_progress', 'resolved', 'planned', 'implemented', 'rejected'].includes(status)) {
-    target.status = status;
-  }
-  if (typeof adminNote === 'string') {
-    target.adminNote = sanitizeText(adminNote, 400);
-  }
-  target.updatedAt = Date.now();
-  saveSuggestions(items);
   return res.json({ status: 'ok', item: target });
-});
+}));
 
-app.delete('/api/suggestions/:id', (req: Request, res: Response) => {
-  const sessionUser = getSessionUser(req);
+app.delete('/api/suggestions/:id', ah(async (req: Request, res: Response) => {
+  const sessionUser = await getSessionUser(req);
   if (!sessionUser || !isAdminUser(sessionUser)) {
     return res.status(403).json({
       error: 'forbidden',
       message: 'Доступ запрещён: требуется подтверждённая роль администратора на сервере.',
     });
   }
-  const items = loadSuggestions();
-  const filtered = items.filter((i) => i.id !== req.params.id);
-  saveSuggestions(filtered);
+  await store.ensureSuggestionsSeeded(DEFAULT_SUGGESTIONS);
+  await store.deleteSuggestion(String(req.params.id));
   return res.json({ status: 'deleted' });
-});
+}));
 
 // ----------------- Stage 10: Client Error Reporting & Protected Admin Status API -----------------
 app.post('/api/telemetry/client-error', (req: Request, res: Response) => {
@@ -2446,8 +2071,8 @@ app.post('/api/telemetry/client-error', (req: Request, res: Response) => {
   return res.json({ status: 'recorded' });
 });
 
-app.get('/api/admin/status', (req: Request, res: Response) => {
-  const sessionUser = getSessionUser(req);
+app.get('/api/admin/status', ah(async (req: Request, res: Response) => {
+  const sessionUser = await getSessionUser(req);
   // Strictly enforce server-side admin role verification
   if (!sessionUser || !isAdminUser(sessionUser)) {
     return res.status(403).json({
@@ -2456,10 +2081,15 @@ app.get('/api/admin/status', (req: Request, res: Response) => {
     });
   }
 
-  const users = loadUsers();
-  const convos = loadConversations();
-  const suggestions = loadSuggestions();
-  const familyLinks = loadFamilyLinks();
+  const [userStats, conversationsCount, suggestionsCount, familyLinksCount, activeSessionsCount, storageHealth] =
+    await Promise.all([
+      store.userStats(),
+      store.countConversations(),
+      store.countSuggestions(),
+      store.countFamilyLinks(),
+      store.countActiveSessions(Date.now()),
+      store.healthCheck(),
+    ]);
 
   const avgResponseTimeMs =
     platformTelemetry.responseTimesMs.length > 0
@@ -2483,18 +2113,24 @@ app.get('/api/admin/status', (req: Request, res: Response) => {
       geminiStatusLabel: geminiKeyConfigured
         ? 'Подключён (gemini-3.8-flash + локальная база знаний Винни)'
         : 'Автономный интеллектуальный движок Винни (ключ Gemini не задан)',
-      databaseStatus: fs.existsSync(USERS_FILE) ? 'Исправна (JSON-хранилище + резервная копия backups/)' : 'Инициализирована',
-      backupVerified: fs.existsSync(path.join(BACKUP_DIR, 'users.json.bak')),
+      databaseStatus: storageHealth.ok
+        ? store.kind === 'postgres'
+          ? 'Исправна (PostgreSQL)'
+          : 'Исправна (JSON-хранилище)'
+        : 'Недоступна — проверьте подключение к хранилищу',
+      storageBackend: store.kind,
+      backupVerified: lastBackupStatus.ok,
+      lastBackupAt: lastBackupStatus.at,
       totalApiRequests: platformTelemetry.totalApiRequests,
       apiErrorsCount: platformTelemetry.apiErrorsCount,
       authErrorsCount: platformTelemetry.authErrorsCount,
       clientErrorsCount: platformTelemetry.clientErrorsCount,
       avgResponseTimeMs,
-      activeSessionsCount: activeSessions.size,
-      registeredUsersCount: Object.keys(users).length,
-      conversationsCount: convos.length,
-      feedbackTicketsCount: suggestions.length,
-      familyLinksCount: familyLinks.length,
+      activeSessionsCount,
+      registeredUsersCount: userStats.total,
+      conversationsCount,
+      feedbackTicketsCount: suggestionsCount,
+      familyLinksCount,
       recentEvents: platformTelemetry.recentEvents.slice(0, 20),
       // Security configuration state (statuses only, never values)
       securityConfig: {
@@ -2503,26 +2139,22 @@ app.get('/api/admin/status', (req: Request, res: Response) => {
         adminMode: ADMIN_USER_IDS.size > 0 ? 'allowlist' : ADMIN_SECRET_CODE ? 'code' : 'disabled',
       },
       accountRecovery: { ...recoveryStats },
-      accountsRecovered: Object.values(users).filter((u) => u.recoveredAt).length,
+      accountsRecovered: userStats.recovered,
     },
   });
-});
+}));
 
 // ----------------- Conversation History API -----------------
-app.get('/api/chat/conversations', (req: Request, res: Response) => {
-  const user = getSessionUser(req);
+app.get('/api/chat/conversations', ah(async (req: Request, res: Response) => {
+  const user = await getSessionUser(req);
   if (!user) {
     return res.json({ conversations: [] });
   }
-  const convos = loadConversations();
-  const userConvos = convos
-    .filter((c) => c.userId === user.id)
-    .sort((a, b) => b.updatedAt - a.updatedAt);
-  return res.json({ conversations: userConvos });
-});
+  return res.json({ conversations: await store.listConversations(user.id) });
+}));
 
-app.post('/api/chat/conversations', (req: Request, res: Response) => {
-  const user = getSessionUser(req);
+app.post('/api/chat/conversations', ah(async (req: Request, res: Response) => {
+  const user = await getSessionUser(req);
   if (!user) {
     return res.status(401).json({ error: 'unauthorized' });
   }
@@ -2546,16 +2178,13 @@ app.post('/api/chat/conversations', (req: Request, res: Response) => {
     return res.status(413).json({ error: 'payload_too_large' });
   }
 
-  const convos = loadConversations();
-  // Ownership: only a conversation with the same id AND the same owner is replaced.
-  const existingIdx = convos.findIndex((c) => c.id === id && c.userId === user.id);
-
   const rawTitle =
     typeof title === 'string' && title.trim()
       ? title
       : typeof cleanMessages[0]?.text === 'string'
         ? cleanMessages[0].text
         : 'Разговор с Винни';
+  // Ownership: the (owner, id) pair is the key, so one person can never replace another's conversation.
   const convoEntry: StoredConversation = {
     id,
     userId: user.id,
@@ -2563,43 +2192,87 @@ app.post('/api/chat/conversations', (req: Request, res: Response) => {
     messages: cleanMessages,
     updatedAt: Date.now(),
   };
-
-  if (existingIdx !== -1) {
-    convos[existingIdx] = convoEntry;
-  } else {
-    convos.unshift(convoEntry);
-  }
-
-  saveConversations(convos);
+  await store.upsertConversation(convoEntry);
   return res.json({ status: 'ok', conversation: convoEntry });
-});
+}));
 
-app.delete('/api/chat/conversations/:id', (req: Request, res: Response) => {
-  const user = getSessionUser(req);
+app.delete('/api/chat/conversations/:id', ah(async (req: Request, res: Response) => {
+  const user = await getSessionUser(req);
   if (!user) {
     return res.status(401).json({ error: 'unauthorized' });
   }
-
-  const { id } = req.params;
-  const convos = loadConversations();
-  const updated = convos.filter((c) => !(c.id === id && c.userId === user.id));
-  saveConversations(updated);
-
+  await store.deleteConversation(user.id, String(req.params.id));
   return res.json({ status: 'deleted' });
-});
+}));
 
-app.delete('/api/chat/conversations', (req: Request, res: Response) => {
-  const user = getSessionUser(req);
+app.delete('/api/chat/conversations', ah(async (req: Request, res: Response) => {
+  const user = await getSessionUser(req);
   if (!user) {
     return res.status(401).json({ error: 'unauthorized' });
   }
-
-  const convos = loadConversations();
-  const updated = convos.filter((c) => c.userId !== user.id);
-  saveConversations(updated);
-
+  await store.deleteAllConversations(user.id);
   return res.json({ status: 'cleared' });
-});
+}));
+
+// ----------------- Health diary (opt-in server copy) -----------------
+// The diary is kept on the device by default. A copy is stored on the server only after the
+// person turns on «Сохранять дневник в аккаунте»; it is readable only by its owner and is
+// deleted with the account or by turning the option off.
+const MAX_HEALTH_ENTRIES = 2000;
+
+function sanitizeHealthList(list: unknown): any[] | null {
+  if (!Array.isArray(list) || list.length > MAX_HEALTH_ENTRIES) return null;
+  const out: any[] = [];
+  for (const item of list) {
+    if (!isPlainObject(item) || typeof item.id !== 'string' || item.id.length > 100) return null;
+    out.push(item);
+  }
+  return out;
+}
+
+app.get('/api/health-diary', ah(async (req: Request, res: Response) => {
+  const user = await getSessionUser(req);
+  if (!user) {
+    return res.status(401).json({ error: 'unauthorized' });
+  }
+  const record = await store.getHealthDiary(user.id);
+  return res.json({ stored: Boolean(record), data: record?.data ?? null, updatedAt: record?.updatedAt ?? null });
+}));
+
+app.put('/api/health-diary', ah(async (req: Request, res: Response) => {
+  const user = await getSessionUser(req);
+  if (!user) {
+    return res.status(401).json({ error: 'unauthorized' });
+  }
+  if (!checkRateLimit(`health-diary:${user.id}`, 60, 60000)) {
+    return res.status(429).json({ error: 'rate_limited' });
+  }
+  const { consent, bloodPressure, medications } = req.body || {};
+  if (consent !== true) {
+    return res.status(400).json({ error: 'consent_required', message: 'Сохранение дневника на сервере включается только по вашему согласию.' });
+  }
+  const bp = sanitizeHealthList(bloodPressure);
+  const meds = sanitizeHealthList(medications);
+  if (!bp || !meds) {
+    return res.status(400).json({ error: 'invalid_data' });
+  }
+  const data = { bloodPressure: bp, medications: meds };
+  if (jsonSize(data) > 512 * 1024) {
+    return res.status(413).json({ error: 'payload_too_large' });
+  }
+  const record = { data, updatedAt: Date.now() };
+  await store.putHealthDiary(user.id, record);
+  return res.json({ status: 'ok', updatedAt: record.updatedAt });
+}));
+
+app.delete('/api/health-diary', ah(async (req: Request, res: Response) => {
+  const user = await getSessionUser(req);
+  if (!user) {
+    return res.status(401).json({ error: 'unauthorized' });
+  }
+  await store.deleteHealthDiary(user.id);
+  return res.json({ status: 'deleted' });
+}));
 
 // ----------------- Google Play TWA Digital Asset Links -----------------
 app.get('/.well-known/assetlinks.json', (_req: Request, res: Response) => {
@@ -2675,7 +2348,7 @@ app.get(['/privacy', '/data-deletion'], (_req: Request, res: Response) => {
     <p>Сервис «Внучок — цифровой сервис для старших» (Package ID / Bundle ID: <code>ru.vnuchok.app</code>) создан для помощи людям старшего поколения и их близким. Мы бережно относимся к вашей безопасности и конфиденциальности.</p>
     <h2>1. Какие данные обрабатываются</h2>
     <ul>
-      <li><strong>Без регистрации:</strong> Вы можете пользоваться инструкциями, памятками, проверкой безопасности, дневником здоровья, новостями и чатом с Винни без создания аккаунта. Настройки шрифта, темы и записи дневника здоровья хранятся локально на вашем устройстве.</li>
+      <li><strong>Без регистрации:</strong> Вы можете пользоваться инструкциями, памятками, проверкой безопасности, дневником здоровья, новостями и чатом с Винни без создания аккаунта. Настройки шрифта, темы и записи дневника здоровья хранятся локально на вашем устройстве. Копия дневника здоровья сохраняется в аккаунте только если вы сами включите «Копию дневника в аккаунте» (отдельное согласие); её видите только вы, и её можно удалить в любой момент.</li>
       <li><strong>При добровольной регистрации:</strong> Сохраняется только выбранное вами имя пользователя (логин), зашифрованный хеш пароля, список избранных инструкций и сохранённые диалоги с помощником Винни. Мы не запрашиваем паспортные данные, номера банковских карт, СМС-коды или геолокацию.</li>
       <li><strong>Разрешения устройства (Микрофон и Фото):</strong> Доступ к микрофону запрашивается только при нажатии кнопки голосового ввода вопроса. Доступ к изображениям используется только когда вы сами выбираете скриншот экрана для разбора с помощником Винни.</li>
       <li><strong>Запросы к ИИ-помощнику Винни:</strong> Текст вопроса передаётся по защищённому каналу HTTPS на сервер для формирования ответа через Google Gemini API и не передаётся третьим лицам в рекламных целях. Приложение не содержит рекламы и сторонних рекламных трекеров (IDFA / GAID).</li>
@@ -2685,7 +2358,7 @@ app.get(['/privacy', '/data-deletion'], (_req: Request, res: Response) => {
     <ol>
       <li>Откройте приложение «Внучок» и перейдите в раздел <strong>«Профиль»</strong> (кнопка в верхней панели).</li>
       <li>Нажмите кнопку <strong>«Удалить аккаунт и стереть все данные»</strong> и подтвердите действие в окне подтверждения.</li>
-      <li>Ваша учётная запись, избранное и все сохранённые диалоги мгновенно и безвозвратно удаляются с сервера.</li>
+      <li>Ваша учётная запись, избранное, сохранённые диалоги, семейные связи и копия дневника здоровья удаляются с сервера. Зашифрованные резервные копии хранятся ограниченный срок и затем удаляются автоматически.</li>
     </ol>
     <h2>3. Безопасность и отказ от медицинского вмешательства</h2>
     <p>Раздел «Дневник здоровья» предназначен исключительно для личного самоконтроля пользователя (запись показателей тонометра и личных заметок о приёме лекарств) и не ставит медицинских диагнозов. При ухудшении самочувствия обращайтесь к врачу или по номеру 103 / 112.</p>
@@ -2733,6 +2406,33 @@ self.addEventListener('activate', (event) => {
 
 async function startServer() {
   const isProd = process.env.NODE_ENV === 'production';
+
+  // ---- Storage: refuse to start rather than run on a wrong or empty store ----
+  try {
+    const opened = await openStoreFromEnv({ appDir: __dirname, log: (m) => console.info(m) });
+    store = opened.store;
+    storageDescription = opened.description;
+    for (const w of opened.warnings) console.warn(`[storage] ${w}`);
+    console.info(`[storage] Хранилище: ${storageDescription}`);
+    if (opened.dataDir) createSafeDataBackup(opened.dataDir);
+  } catch (err: any) {
+    console.error(`[storage] ${err?.message || err}`);
+    process.exit(1);
+  }
+
+  // Optional in-process backup schedule (BACKUP_INTERVAL_HOURS). Recommended for a single VPS;
+  // on Cloud Run use a scheduled job running «npm run backup» instead.
+  startBackupScheduler({
+    getStore: () => store,
+    onResult: (status) => {
+      lastBackupStatus = status;
+      recordPlatformEvent(
+        status.ok ? 'system_info' : 'api_error',
+        status.ok ? 'Резервная копия создана и проверена' : `Резервная копия не создана: ${status.error || 'ошибка'}`,
+        '/backup'
+      );
+    },
+  });
 
   // Always serve a valid JavaScript self-healing script for /sw.js, /registerSW.js, and /workbox-*.js
   // so browsers with previously installed Workbox service workers never get stuck on MIME type text/html
@@ -2890,9 +2590,35 @@ async function startServer() {
     refreshNewsFeeds().catch((err) => console.error('Initial news fetch error:', err));
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
-    console.log(`Server running on port ${PORT} (prod=${isProd})`);
+  const server = app.listen(PORT, '0.0.0.0', () => {
+    console.log(`Server running on port ${PORT} (prod=${isProd}, storage=${store.kind})`);
   });
+
+  // Graceful shutdown (Cloud Run / Docker send SIGTERM): stop accepting connections,
+  // let in-flight requests finish, close the database pool, then exit.
+  let shuttingDown = false;
+  const shutdown = (signal: string) => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    console.info(`[server] ${signal}: завершаю работу`);
+    const force = setTimeout(() => {
+      console.warn('[server] Принудительное завершение по таймауту');
+      process.exit(0);
+    }, 8000);
+    force.unref();
+    server.close(async () => {
+      try {
+        await store.close();
+      } catch {
+        /* ignore */
+      }
+      console.info('[server] Остановлен корректно');
+      process.exit(0);
+    });
+    server.closeIdleConnections?.();
+  };
+  process.once('SIGTERM', () => shutdown('SIGTERM'));
+  process.once('SIGINT', () => shutdown('SIGINT'));
 }
 
 startServer();

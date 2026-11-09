@@ -1,0 +1,291 @@
+/**
+ * Storage model and the Store interface shared by the JSON and PostgreSQL backends.
+ *
+ * The record shapes are exactly the shapes the server has always kept in data/*.json,
+ * so the JSON backend stays file-compatible and the API responses do not change.
+ */
+
+export interface StoredUser {
+  id: string;
+  username: string;
+  passwordHash: string;
+  salt: string;
+  createdAt: number;
+  favorites: string[];
+  twoFactorEnabled?: boolean;
+  twoFactorSecret?: string;
+  twoFactorPendingSecret?: string;
+  twoFactorBackupCodes?: string[];
+  twoFactorPendingBackupCodes?: string[];
+  isAdmin?: boolean;
+  adminGrantedAt?: number;
+  recoveredAt?: number;
+  recoveryMethod?: 'sealed_token' | 'legacy_reregistration';
+  settings?: Record<string, any>;
+  completedLessons?: string[];
+  reminders?: any[];
+  readInstructionIds?: string[];
+  completedQuizIds?: string[];
+  lessonHistory?: any[];
+  visitedVinniChat?: boolean;
+  scamChecksCount?: number;
+  notifications?: any[];
+  /** Unknown fields from older or newer versions are preserved verbatim. */
+  [extra: string]: any;
+}
+
+export interface SessionRecord {
+  userId: string;
+  expiresAt: number;
+}
+
+export interface ChallengeRecord {
+  userId: string;
+  remember: boolean;
+  expiresAt: number;
+  failures: number;
+}
+
+export interface ConversationMessage {
+  role: 'user' | 'bot';
+  text: string;
+  timestamp?: number;
+  [extra: string]: any;
+}
+
+export interface StoredConversation {
+  id: string;
+  userId: string;
+  title: string;
+  messages: ConversationMessage[];
+  updatedAt: number;
+}
+
+export interface FamilySharedItem {
+  id?: string;
+  type?: 'instruction' | 'tip' | 'link' | 'lesson' | 'reminder';
+  instructionId: string;
+  title: string;
+  sharedBy: string;
+  note?: string;
+  externalUrl?: string;
+  lessonId?: string;
+  reminderDate?: string;
+  reminderTime?: string;
+  status?: 'pending' | 'accepted' | 'declined';
+  sharedAt: number;
+}
+
+export interface StoredFamilyLink {
+  id: string;
+  inviteCode: string;
+  primaryUserId: string;
+  primaryUsername: string;
+  helperUserId?: string;
+  helperUsername?: string;
+  helperRole?: 'helper' | 'coordinator';
+  status: 'pending' | 'active' | 'revoked';
+  permissions: {
+    allowAccessibilitySettings: boolean;
+    allowShareInstructions: boolean;
+    allowSharedReminders?: boolean;
+    allowSendTips?: boolean;
+  };
+  sharedInstructions: FamilySharedItem[];
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface StoredVideoRoom {
+  id: string;
+  roomCode: string;
+  title: string;
+  hostUsername: string;
+  hostUserId?: string;
+  jitsiRoomName: string;
+  jitsiUrl: string;
+  createdAt: number;
+}
+
+export interface StoredSuggestion {
+  id: string;
+  category: string;
+  title: string;
+  description: string;
+  rating?: number;
+  authorName: string;
+  userId?: string;
+  ownerClientToken?: string;
+  screenshotDataUrl?: string;
+  isPrivateTicket?: boolean;
+  status: string;
+  adminNote?: string;
+  createdAt: number;
+  updatedAt?: number;
+  [extra: string]: any;
+}
+
+export interface StoredFeedback {
+  id: string;
+  targetType: 'instruction' | 'scenario' | 'general';
+  targetId: string;
+  targetTitle?: string;
+  helpful?: boolean;
+  category?: 'helpful' | 'error_report' | 'new_topic';
+  comment?: string;
+  createdAt: number;
+}
+
+export interface HealthDiaryData {
+  bloodPressure: any[];
+  medications: any[];
+}
+
+export interface HealthDiaryRecord {
+  data: HealthDiaryData;
+  updatedAt: number;
+}
+
+export interface TombstoneRecord {
+  idHash: string;
+  deletedAt: number;
+}
+
+/** Logical, backend-independent copy of every collection (used for backups and restore). */
+export interface StoreSnapshot {
+  format: 'vnuchok-snapshot';
+  version: 1;
+  createdAt: number;
+  source: 'json' | 'postgres';
+  users: StoredUser[];
+  /** Session tokens are never exported in clear text — only SHA-256 hashes. */
+  sessions: Array<{ tokenHash: string; userId: string; expiresAt: number }>;
+  conversations: StoredConversation[];
+  familyLinks: StoredFamilyLink[];
+  videoRooms: StoredVideoRoom[];
+  suggestions: StoredSuggestion[];
+  feedback: StoredFeedback[];
+  tombstones: TombstoneRecord[];
+  healthDiaries: Array<{ userId: string; data: HealthDiaryData; updatedAt: number }>;
+}
+
+export type SnapshotCollection = Exclude<keyof StoreSnapshot, 'format' | 'version' | 'createdAt' | 'source'>;
+
+export const SNAPSHOT_COLLECTIONS: SnapshotCollection[] = [
+  'users',
+  'sessions',
+  'conversations',
+  'familyLinks',
+  'videoRooms',
+  'suggestions',
+  'feedback',
+  'tombstones',
+  'healthDiaries',
+];
+
+export interface ImportReport {
+  imported: Record<SnapshotCollection, number>;
+  skipped: Record<string, number>;
+}
+
+export type CreateUserResult = 'ok' | 'username_taken' | 'id_taken';
+
+export type AcceptInviteResult =
+  | { status: 'ok'; link: StoredFamilyLink }
+  | { status: 'not_found' }
+  | { status: 'self_invite' };
+
+/**
+ * Mutators return `false` to abort without saving. They run inside the store's
+ * atomic section (a transaction with a row lock in PostgreSQL, a process-wide
+ * lock for JSON files), so read-modify-write cycles cannot lose updates.
+ */
+export type Mutator<T> = (current: T) => void | boolean;
+
+export interface Store {
+  readonly kind: 'json' | 'postgres';
+  close(): Promise<void>;
+  healthCheck(): Promise<{ ok: boolean; detail: string }>;
+
+  // Users
+  getUserById(id: string): Promise<StoredUser | null>;
+  getUserByUsername(normalizedUsername: string): Promise<StoredUser | null>;
+  createUser(user: StoredUser): Promise<CreateUserResult>;
+  updateUser(id: string, mutator: Mutator<StoredUser>): Promise<StoredUser | null>;
+  /** Deletes the account and everything that belongs to it, and records a tombstone, atomically. */
+  deleteUserCascade(id: string, tombstoneHash: string): Promise<void>;
+  isTombstoned(idHash: string): Promise<boolean>;
+  userStats(): Promise<{ total: number; recovered: number }>;
+
+  // Sessions and pending 2FA challenges
+  createSession(token: string, record: SessionRecord): Promise<void>;
+  getSession(token: string): Promise<SessionRecord | null>;
+  deleteSession(token: string): Promise<void>;
+  countActiveSessions(now: number): Promise<number>;
+  createChallenge(token: string, record: ChallengeRecord): Promise<void>;
+  getChallenge(token: string): Promise<ChallengeRecord | null>;
+  /** Increments the failure counter and returns the new value (0 if the challenge is gone). */
+  recordChallengeFailure(token: string): Promise<number>;
+  deleteChallenge(token: string): Promise<void>;
+
+  // Conversations (always scoped by owner)
+  listConversations(userId: string): Promise<StoredConversation[]>;
+  upsertConversation(conversation: StoredConversation): Promise<void>;
+  deleteConversation(userId: string, id: string): Promise<void>;
+  deleteAllConversations(userId: string): Promise<void>;
+  countConversations(): Promise<number>;
+
+  // Family circle
+  listFamilyLinksForUser(userId: string): Promise<StoredFamilyLink[]>;
+  getFamilyLink(id: string): Promise<StoredFamilyLink | null>;
+  findPendingInviteByPrimary(userId: string): Promise<StoredFamilyLink | null>;
+  createFamilyLink(link: StoredFamilyLink): Promise<void>;
+  acceptFamilyInvite(code: string, helperId: string, helperUsername: string, now: number): Promise<AcceptInviteResult>;
+  updateFamilyLink(id: string, mutator: Mutator<StoredFamilyLink>): Promise<StoredFamilyLink | null>;
+  activeCircleUserIds(userId: string): Promise<Set<string>>;
+  countFamilyLinks(): Promise<number>;
+
+  // Video rooms
+  createVideoRoom(room: StoredVideoRoom): Promise<void>;
+  listVideoRoomsByHosts(hostIds: string[], limit: number): Promise<StoredVideoRoom[]>;
+
+  // Suggestions / tickets
+  ensureSuggestionsSeeded(defaults: StoredSuggestion[]): Promise<void>;
+  listSuggestions(): Promise<StoredSuggestion[]>;
+  createSuggestion(item: StoredSuggestion, cap: number): Promise<void>;
+  updateSuggestion(id: string, mutator: Mutator<StoredSuggestion>): Promise<StoredSuggestion | null>;
+  deleteSuggestion(id: string): Promise<void>;
+  countSuggestions(): Promise<number>;
+
+  // Feedback
+  addFeedback(entry: StoredFeedback): Promise<void>;
+  feedbackStats(): Promise<{ total: number; helpfulCount: number }>;
+
+  // Health diary (stored only with the user's explicit consent)
+  getHealthDiary(userId: string): Promise<HealthDiaryRecord | null>;
+  putHealthDiary(userId: string, record: HealthDiaryRecord): Promise<void>;
+  deleteHealthDiary(userId: string): Promise<void>;
+
+  // Backup / restore
+  exportSnapshot(): Promise<StoreSnapshot>;
+  /** Imports into an EMPTY store only; refuses otherwise. Runs atomically where the backend allows. */
+  importSnapshot(snapshot: StoreSnapshot): Promise<ImportReport>;
+  isEmpty(): Promise<boolean>;
+}
+
+export function emptyImportReport(): ImportReport {
+  return {
+    imported: {
+      users: 0,
+      sessions: 0,
+      conversations: 0,
+      familyLinks: 0,
+      videoRooms: 0,
+      suggestions: 0,
+      feedback: 0,
+      tombstones: 0,
+      healthDiaries: 0,
+    },
+    skipped: {},
+  };
+}

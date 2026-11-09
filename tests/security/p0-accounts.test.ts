@@ -6,7 +6,21 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { startServer, api, register, testName, readJson, scryptHex, randomSecret, makeDataDir, type TestServer } from './harness.ts';
+import {
+  startServer,
+  api,
+  register,
+  testName,
+  readUsers,
+  scryptHex,
+  randomSecret,
+  makeDataDir,
+  simulateAccountLoss,
+  renameStoredUser,
+  expectStartupFailure,
+  isPostgres,
+  type TestServer,
+} from './harness.ts';
 
 let server: TestServer;
 const SECRET = randomSecret();
@@ -42,7 +56,7 @@ test('поддельный clientVaultEntry не перезаписывает с
   assert.equal(r.body.token, undefined);
 
   // The victim's record is intact and the victim can still sign in.
-  const users = readJson(server.dataDir, 'users.json');
+  const users = await readUsers(server.dataDir);
   assert.equal(users[victim.user.id].username, victimName);
   const ok = await api(server, 'POST', '/api/auth/login', { username: victimName, password: 'victim-pass-1' });
   assert.equal(ok.status, 200);
@@ -66,7 +80,7 @@ test('нельзя войти в существующий аккаунт без 
   });
   assert.equal(forged.status, 401);
   assert.equal(forged.body.error, 'wrong_password');
-  assert.equal(readJson(server.dataDir, 'users.json')[owner.user.id].passwordHash.length, 128);
+  assert.equal((await readUsers(server.dataDir))[owner.user.id].passwordHash.length, 128);
 });
 
 test('вход не создаёт аккаунт с неизвестным именем (allowSeamlessRecovery игнорируется)', async () => {
@@ -78,7 +92,7 @@ test('вход не создаёт аккаунт с неизвестным им
   });
   assert.equal(r.status, 401);
   assert.equal(r.body.error, 'user_not_found');
-  const users = readJson(server.dataDir, 'users.json');
+  const users = await readUsers(server.dataDir);
   assert.ok(!Object.values<any>(users).some((u) => u.username === name));
 });
 
@@ -118,14 +132,14 @@ test('восстановление после потери данных: тол�
   const token = reg.recoveryToken!;
   await s.stop();
 
-  // Simulate the hosting losing users.json (as on an ephemeral container).
-  fs.rmSync(path.join(dataDir, 'users.json'));
+  // Simulate the hosting losing the account record (as on an ephemeral container).
+  await simulateAccountLoss(dataDir, reg.user.id);
   s = await startServer({ sessionSecret: SECRET, dataDir });
   try {
     // Wrong password with a valid token: nothing is created.
     const wrong = await api(s, 'POST', '/api/auth/login', { username: name, password: 'bad-pass-1', recoveryToken: token });
     assert.equal(wrong.status, 401);
-    assert.ok(!fs.existsSync(path.join(dataDir, 'users.json')) || !readJson(dataDir, 'users.json')[reg.user.id]);
+    assert.ok(!(await readUsers(dataDir))[reg.user.id]);
 
     // Tampered token: rejected.
     const tampered = token.slice(0, -4) + (token.endsWith('AAAA') ? 'BBBB' : 'AAAA');
@@ -141,7 +155,7 @@ test('восстановление после потери данных: тол�
     assert.equal(ok.status, 200);
     assert.equal(ok.body.user.id, reg.user.id);
     assert.equal(ok.body.user.isAdmin, false);
-    const stored = readJson(dataDir, 'users.json')[reg.user.id];
+    const stored = (await readUsers(dataDir))[reg.user.id];
     assert.equal(stored.recoveryMethod, 'sealed_token');
   } finally {
     await s.stop();
@@ -168,14 +182,12 @@ test('токен восстановления не перезаписывает 
   const reg = await register(s, name, 'conflict-pass-1');
   await s.stop();
   // Same id now belongs to a record with another name (e.g. data restored differently).
-  const users = readJson(dataDir, 'users.json');
-  users[reg.user.id].username = 'Другое Имя Тест';
-  fs.writeFileSync(path.join(dataDir, 'users.json'), JSON.stringify(users));
+  await renameStoredUser(dataDir, reg.user.id, 'Другое Имя Тест');
   s = await startServer({ sessionSecret: SECRET, dataDir });
   try {
     const r = await api(s, 'POST', '/api/auth/login', { username: name, password: 'conflict-pass-1', recoveryToken: reg.recoveryToken });
     assert.equal(r.status, 401);
-    assert.equal(readJson(dataDir, 'users.json')[reg.user.id].username, 'Другое Имя Тест');
+    assert.equal((await readUsers(dataDir))[reg.user.id].username, 'Другое Имя Тест');
   } finally {
     await s.stop();
   }
@@ -214,13 +226,13 @@ test('повторная регистрация «запомненного ус�
   });
   assert.equal(r.status, 200);
   assert.notEqual(r.body.user.id, 'usr_1700000000000_deadbeef');
-  const stored = readJson(server.dataDir, 'users.json')[r.body.user.id];
+  const stored = (await readUsers(server.dataDir))[r.body.user.id];
   assert.equal(stored.recoveryMethod, 'legacy_reregistration');
   // The server computed its own salt/hash.
   assert.notEqual(stored.salt, 'ab'.repeat(16));
 });
 
-test('существующие аккаунты из старого формата продолжают входить (данные сохраняются)', async () => {
+test('существующие аккаунты из старого формата продолжают входить (данные сохраняются)', { skip: isPostgres() && 'формат JSON-файлов: для PostgreSQL проверяется тестами миграции' }, async () => {
   const dataDir = makeDataDir();
   // A record in exactly the pre-1.1 shape (as stored in production today), with 2FA disabled.
   const salt = 'cd'.repeat(16);
@@ -244,16 +256,11 @@ test('существующие аккаунты из старого формат
   }
 });
 
-test('повреждённый users.json не перезаписывается (нет потери аккаунтов)', async () => {
+test('повреждённый users.json: сервер не запускается и не перезаписывает файл', { skip: isPostgres() && 'только для JSON-хранилища' }, async () => {
   const dataDir = makeDataDir();
   const broken = '{"usr_1": {"username": "Тест", ';
   fs.writeFileSync(path.join(dataDir, 'users.json'), broken);
-  const s = await startServer({ sessionSecret: SECRET, dataDir });
-  try {
-    const r = await api(s, 'POST', '/api/auth/register', { username: testName('Тест Повр'), password: 'broken-pass-1' });
-    assert.equal(r.status, 500);
-    assert.equal(fs.readFileSync(path.join(dataDir, 'users.json'), 'utf-8'), broken);
-  } finally {
-    await s.stop();
-  }
+  const out = await expectStartupFailure({ sessionSecret: SECRET, dataDir });
+  assert.match(out, /повреждены/);
+  assert.equal(fs.readFileSync(path.join(dataDir, 'users.json'), 'utf-8'), broken);
 });

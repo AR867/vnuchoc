@@ -1,48 +1,109 @@
-# Цифровой помощник «Внучок» — Инструкция по запуску и публикации на своём хостинге
+# Цифровой помощник «Внучок» — запуск и развёртывание
 
-В этом архиве находятся **исходный код проекта**, **серверная часть (`server.ts`)**, **готовая продакшен-сборка (`dist/`)** и **конфигурации для хостинга (`Dockerfile`, `deploy/Caddyfile`, `deploy/nginx-vnuchok.conf`, `deploy/vnuchok.service`)**.
+Подробности хранения данных, миграции и резервного копирования — в `P1_STORAGE_MIGRATION_REPORT.md`.
+
+> ⚠️ Данные пользователей нельзя хранить во временной файловой системе контейнера (Cloud Run и
+> `docker run` без тома теряют её при перезапуске). Используйте PostgreSQL (`STORAGE_BACKEND=postgres`)
+> или постоянный том (`VNUCHOK_DATA_DIR`).
 
 ---
 
-## Быстрый запуск на сервере (VPS: Timeweb Cloud, Reg.ru, Selectel, Beget)
+## 1. Обязательные переменные окружения
 
-### Вариант 1: Запуск через Node.js 22+
-1. Распакуйте архив на сервер в папку `/var/www/vnuchok`:
-   ```bash
-   mkdir -p /var/www/vnuchok
-   unzip vnuchok-project.zip -d /var/www/vnuchok
-   cd /var/www/vnuchok
-   ```
-2. Создайте файл `.env` на основе `.env.example` и укажите ваш ключ Gemini API и домен:
-   ```bash
-   cp .env.example .env
-   nano .env
-   ```
-   Пример `.env`:
-   ```env
-   GEMINI_API_KEY="ВАШ_КЛЮЧ_GEMINI_API"
-   PRIMARY_DOMAIN="moj-vnuchok.ru"
-   APP_URL="https://moj-vnuchok.ru"
-   SESSION_SECRET="<результат команды: openssl rand -hex 32>"
-   NODE_ENV="production"
-   PORT=3000
-   ```
-3. Установите зависимости, соберите фронтенд и запустите сервер:
-   ```bash
-   npm install
-   npm run build
-   npm start
-   ```
-
-### Вариант 2: Запуск через Docker
-```bash
-docker build -t vnuchok-app .
-docker run -d --name vnuchok --restart always -p 3000:3000 --env-file .env vnuchok-app
+```env
+NODE_ENV=production
+SESSION_SECRET="<openssl rand -hex 32>"     # стабильный: от него зависят токены восстановления аккаунтов
+ADMIN_USER_IDS="usr_…"                       # id владельца (или сильный ADMIN_SECRET_CODE)
+GEMINI_API_KEY="…"
 ```
 
----
+Полный список — в `.env.example`. Значений по умолчанию для секретов нет.
 
-## Подключение домена и бесплатного HTTPS-сертификата
+## 2. Вариант А (рекомендуется): PostgreSQL / Supabase
 
-- **Через Caddy (автоматический HTTPS):** скопируйте `deploy/Caddyfile` в `/etc/caddy/Caddyfile`, замените домен на свой и выполните `sudo systemctl reload caddy`.
-- **Через Nginx + Certbot:** скопируйте `deploy/nginx-vnuchok.conf` в `/etc/nginx/sites-available/vnuchok`, замените домен на свой и выполните `sudo certbot --nginx -d ваш-домен.ru -d www.ваш-домен.ru`.
+1. Создайте отдельную роль для приложения (не используйте ключ `service_role`):
+   ```sql
+   CREATE ROLE vnuchok_app LOGIN PASSWORD '<сильный пароль>';
+   GRANT CREATE ON DATABASE postgres TO vnuchok_app;
+   ```
+2. Переменные:
+   ```env
+   STORAGE_BACKEND=postgres
+   DATABASE_URL="postgres://vnuchok_app:<пароль>@db.<project>.supabase.co:5432/postgres"
+   DATABASE_SSL=verify-full
+   DATABASE_SSL_CA="/run/secrets/supabase-ca.crt"   # CA из панели Supabase → Database → SSL
+   VNUCHOK_DB_SCHEMA=vnuchok
+   ```
+   Для Supabase используйте прямое подключение или **session pooler** (порт 5432).
+3. Создайте схему (один раз и после каждого обновления с новыми миграциями):
+   ```bash
+   npm run db:migrate
+   npm run db:status      # ok: true
+   ```
+   Таблицы создаются в схеме `vnuchok` (её не публикует Supabase Data API), для ролей `anon` и
+   `authenticated` доступ отозван, Row Level Security включён.
+4. Перенос существующих JSON-данных — раздел 5.
+
+## 3. Вариант Б: JSON-файлы на постоянном томе (один сервер)
+
+```bash
+docker volume create vnuchok-data
+docker run --rm -v vnuchok-data:/data alpine chown 1000:1000 /data
+# первый запуск на новом томе — с VNUCHOK_DATA_DIR_INIT=1, затем без него
+docker run -d --name vnuchok --restart always -p 3000:3000 --env-file .env \
+  -e STORAGE_BACKEND=json -e VNUCHOK_DATA_DIR=/data -v vnuchok-data:/data vnuchok-app
+```
+Если том не подключился, сервер **не запустится** (а не начнёт работать с пустым хранилищем).
+
+## 4. Сборка и запуск в Docker
+
+```bash
+docker build -t vnuchok-app .
+# если Docker Hub ограничивает скачивание:
+#   --build-arg NODE_IMAGE=mirror.gcr.io/library/node:22-alpine
+docker run -d --name vnuchok --restart always -p 3000:3000 --env-file .env vnuchok-app
+```
+- Зависимости ставятся `npm ci` по `package-lock.json`.
+- Контейнер работает от пользователя `node`, проверка здоровья — `GET /api/health`
+  (503, если хранилище недоступно).
+- `docker stop` завершает работу корректно (SIGTERM → дождаться запросов → закрыть пул БД).
+
+Без Docker: `npm ci && npm run build && npm start` (Node.js ≥ 22.18).
+
+## 5. Перенос данных из JSON в PostgreSQL
+
+```bash
+npm run migrate:json -- --source /путь/к/копии/data --dry-run --report dry-run.json   # проверка, ничего не пишет
+npm run migrate:json -- --source /путь/к/копии/data --report migration.json            # перенос
+```
+- Исходные файлы только читаются. Повторный запуск безопасен (одинаковые записи пропускаются).
+- Существующие записи никогда не перезаписываются; конфликты и повреждённые записи попадают в
+  таблицу `vnuchok.migration_quarantine` для ручной проверки.
+- Если копий данных несколько (несколько серверов), запустите перенос для каждой.
+
+## 6. Резервные копии
+
+```env
+BACKUP_ENCRYPTION_KEY="<openssl rand -hex 32>"   # храните копию ключа ОТДЕЛЬНО от копий
+BACKUP_TARGET=s3                                  # или dir (отдельный диск)
+BACKUP_S3_ENDPOINT=https://<project>.supabase.co/storage/v1/s3
+BACKUP_S3_REGION=<регион проекта>
+BACKUP_S3_BUCKET=vnuchok-backups                  # приватный бакет
+BACKUP_S3_ACCESS_KEY_ID=…
+BACKUP_S3_SECRET_ACCESS_KEY=…
+```
+```bash
+npm run backup                       # создать, перечитать и проверить копию, удалить старые
+npm run backup -- list
+npm run backup -- verify <имя>
+npm run backup -- test-restore <имя> # восстановление во временную схему и сравнение
+npm run backup -- restore <имя> --confirm-restore-into-empty-store
+```
+Расписание: Cloud Run job + Cloud Scheduler (ежедневно `npm run backup`) или `BACKUP_INTERVAL_HOURS`
+на одиночном сервере. Ежемесячно выполняйте `test-restore`.
+
+## 7. HTTPS и домен
+
+- **Caddy:** `deploy/Caddyfile` → `/etc/caddy/Caddyfile`, замените домен, `sudo systemctl reload caddy`.
+- **Nginx + Certbot:** настройте прокси на `localhost:3000` и выполните
+  `sudo certbot --nginx -d ваш-домен.ru -d www.ваш-домен.ru`.

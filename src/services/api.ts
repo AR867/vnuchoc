@@ -811,6 +811,43 @@ export const api = {
     }
   },
 
+  // Дневник здоровья: копия в аккаунте только по согласию пользователя
+  async getHealthDiary(): Promise<{ stored: boolean; data: { bloodPressure: any[]; medications: any[] } | null; updatedAt: number | null } | null> {
+    try {
+      const res = await fetch(`${API_BASE}/api/health-diary`, { headers: getHeaders(false) });
+      if (!res.ok) return null;
+      return await res.json();
+    } catch {
+      return null;
+    }
+  },
+
+  async saveHealthDiary(bloodPressure: any[], medications: any[]): Promise<{ ok: boolean; error?: string }> {
+    try {
+      const res = await fetch(`${API_BASE}/api/health-diary`, {
+        method: 'PUT',
+        headers: getHeaders(true),
+        body: JSON.stringify({ consent: true, bloodPressure, medications }),
+      });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        return { ok: false, error: data.error || 'failed' };
+      }
+      return { ok: true };
+    } catch {
+      return { ok: false, error: 'network' };
+    }
+  },
+
+  async deleteHealthDiary(): Promise<boolean> {
+    try {
+      const res = await fetch(`${API_BASE}/api/health-diary`, { method: 'DELETE', headers: getHeaders(false) });
+      return res.ok;
+    } catch {
+      return false;
+    }
+  },
+
   // Центр состояния платформы (Protected Admin Status & Telemetry)
   async getPlatformStatus(): Promise<{ status: string; metrics?: any; error?: string; message?: string }> {
     try {

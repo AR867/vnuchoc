@@ -5,7 +5,7 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { startServer, api, register, testName, readJson, randomSecret, type TestServer } from './harness.ts';
+import { startServer, api, register, testName, readUsers, randomSecret, type TestServer } from './harness.ts';
 import { generateTotpCode } from '../../src/utils/twoFactor.ts';
 
 const REPO_ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..', '..');
@@ -76,7 +76,7 @@ test('пользователь не может назначить себе isAdm
     await api(s, 'POST', '/api/auth/sync-profile', { isAdmin: true, settings: { isAdmin: true }, user: { isAdmin: true } }, u.token);
     const me = await api(s, 'GET', '/api/auth/me', undefined, u.token);
     assert.equal(me.body.user.isAdmin, false);
-    assert.notEqual(readJson(s.dataDir, 'users.json')[u.user.id].isAdmin, true);
+    assert.notEqual((await readUsers(s.dataDir))[u.user.id].isAdmin, true);
 
     assert.equal((await api(s, 'GET', '/api/admin/status', undefined, u.token)).status, 403);
     assert.equal((await api(s, 'GET', '/api/admin/status')).status, 403);
