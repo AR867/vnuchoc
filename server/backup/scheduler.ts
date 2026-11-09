@@ -9,6 +9,7 @@ import type { Store } from '../storage/types.ts';
 import { PostgresStore } from '../storage/postgresStore.ts';
 import { loadBackupConfig } from './config.ts';
 import { createBackup } from './runner.ts';
+import { shouldRunScheduledBackup } from './retention.ts';
 
 export interface BackupRunStatus {
   ok: boolean;
@@ -36,7 +37,22 @@ export function startBackupScheduler(opts: {
         const r = await lockClient.query('SELECT pg_try_advisory_lock(hashtext($1)) AS ok', [`vnuchok-backup:${store.schema}`]);
         if (!r.rows[0].ok) return; // another instance is backing up right now
       }
-      const result = await createBackup(store, cfg.destination, cfg.key, { retention: cfg.retention });
+      // Every new instance starts its own timer: do not pile up copies when a recent one already exists.
+      if (!shouldRunScheduledBackup(await cfg.destination.list(), Date.now(), hours * 3600_000)) return;
+      const result = await createBackup(store, cfg.destination, cfg.key, {
+        retention: cfg.retention,
+        suspectRetention: cfg.suspectRetention,
+        acceptDrop: cfg.acceptDrop,
+      });
+      if (result.suspect) {
+        // The copy exists, but the data collapsed compared with the last good copy: raise the alarm.
+        console.error(
+          `[backup] ТРЕВОГА: данные резко сократились (${result.suspectReason}). Копия ${result.name} помечена как подозрительная; ` +
+            'хорошие копии сохранены. Проверьте хранилище данных. Если это осознанное удаление — BACKUP_ACCEPT_DROP=1.'
+        );
+        opts.onResult({ ok: false, at: Date.now(), name: result.name, error: 'suspect_data_drop' });
+        return;
+      }
       console.info(`[backup] Создана и проверена копия ${result.name} (${result.size} байт) → ${cfg.destination.describe()}`);
       opts.onResult({ ok: true, at: Date.now(), name: result.name });
     } catch (err: any) {

@@ -10,7 +10,10 @@
  *   BACKUP_S3_BUCKET           private bucket name
  *   BACKUP_S3_ACCESS_KEY_ID, BACKUP_S3_SECRET_ACCESS_KEY
  *   BACKUP_S3_PREFIX           default vnuchok-backups/
- *   BACKUP_RETENTION_COUNT     how many newest backups to keep (default 30)
+ *   BACKUP_RETENTION_COUNT     how many newest GOOD backups to keep (default 30, minimum 1)
+ *   BACKUP_SUSPECT_RETENTION_COUNT  how many suspect backups (taken after a collapse of the data) to keep
+ *                              separately; they never push good backups out (default 7)
+ *   BACKUP_ACCEPT_DROP=1       confirms a deliberate mass deletion: the copy counts as good
  *   BACKUP_INTERVAL_HOURS      in-process schedule (0/empty = off; use an external scheduler on Cloud Run)
  *   BACKUP_ALLOW_SAME_DISK=1   ONLY for tests: allow BACKUP_DIR on the data disk
  */
@@ -22,6 +25,8 @@ export interface BackupConfig {
   key: Buffer;
   destination: BackupDestination;
   retention: number;
+  suspectRetention: number;
+  acceptDrop: boolean;
 }
 
 export function loadBackupConfig(env: NodeJS.ProcessEnv = process.env, protectedDirs: string[] = []): BackupConfig {
@@ -49,5 +54,8 @@ export function loadBackupConfig(env: NodeJS.ProcessEnv = process.env, protected
     throw new BackupError('no_target', 'BACKUP_TARGET не задан (dir | s3).');
   }
   const retention = Math.max(1, parseInt(env.BACKUP_RETENTION_COUNT || '30', 10) || 30);
-  return { key, destination, retention };
+  const parsedSuspect = parseInt(env.BACKUP_SUSPECT_RETENTION_COUNT ?? '', 10);
+  // At least one suspect copy is always kept as evidence of what happened.
+  const suspectRetention = Number.isFinite(parsedSuspect) ? Math.max(1, parsedSuspect) : 7;
+  return { key, destination, retention, suspectRetention, acceptDrop: env.BACKUP_ACCEPT_DROP === '1' };
 }

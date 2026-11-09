@@ -2,6 +2,9 @@
  * Encrypted backups.
  *
  *   npm run backup                          create a backup, read it back, verify, apply retention
+ *                                           exit code 4 = the data collapsed compared with the last good
+ *                                           backup: the copy is marked SUSPECT and no good copy is rotated out
+ *   npm run backup -- --accept-drop         the same, after a deliberate mass deletion (copy counts as good)
  *   npm run backup -- list                  list backups in the configured destination
  *   npm run backup -- verify <name>         checksum + decryption + structural/relational checks
  *   npm run backup -- test-restore <name>   restore into a TEMPORARY schema/directory, compare, clean up
@@ -19,6 +22,7 @@ import { openStoreFromEnv } from '../server/storage/index.ts';
 import { PostgresStore } from '../server/storage/postgresStore.ts';
 import { loadBackupConfig } from '../server/backup/config.ts';
 import { createBackup, restoreBackup, testRestore, verifyBackup } from '../server/backup/runner.ts';
+import { backupTimestampOf } from '../server/backup/format.ts';
 
 dotenv.config({ quiet: true });
 const appDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -31,10 +35,20 @@ async function main() {
   try {
     const cfg = loadBackupConfig(process.env, opened.dataDir ? [opened.dataDir] : []);
     if (cmd === 'create') {
-      const r = await createBackup(store, cfg.destination, cfg.key, { retention: cfg.retention });
-      console.info(JSON.stringify({ created: r.name, size: r.size, sha256: r.sha256, counts: r.counts, warnings: r.warnings, removedOld: r.removedOld, destination: cfg.destination.describe() }, null, 2));
+      const r = await createBackup(store, cfg.destination, cfg.key, {
+        retention: cfg.retention,
+        suspectRetention: cfg.suspectRetention,
+        acceptDrop: cfg.acceptDrop || process.argv.includes('--accept-drop'),
+      });
+      console.info(JSON.stringify({ created: r.name, size: r.size, sha256: r.sha256, counts: r.counts, suspect: r.suspect, suspectReason: r.suspectReason, warnings: r.warnings, removedGood: r.removedGood, removedSuspect: r.removedSuspect, destination: cfg.destination.describe() }, null, 2));
+      if (r.suspect) {
+        console.error(`ТРЕВОГА: данные резко сократились (${r.suspectReason}). Копия помечена как подозрительная, хорошие копии сохранены.`);
+        process.exitCode = 4;
+      }
     } else if (cmd === 'list') {
-      const list = (await cfg.destination.list()).filter((o) => o.name.endsWith('.vnbk')).sort((a, b) => (a.name < b.name ? 1 : -1));
+      const list = (await cfg.destination.list())
+        .filter((o) => o.name.endsWith('.vnbk'))
+        .sort((a, b) => (backupTimestampOf(b.name) ?? 0) - (backupTimestampOf(a.name) ?? 0));
       console.info(JSON.stringify(list, null, 2));
     } else if (cmd === 'verify' || cmd === 'test-restore' || cmd === 'restore') {
       if (!name) throw new Error('Укажите имя копии (см. list).');
