@@ -35,6 +35,7 @@ import type {
   ChallengeRecord,
   CreateSuggestionResult,
   CreateUserResult,
+  HealthDiaryConsent,
   HealthDiaryRecord,
   ImportReport,
   Mutator,
@@ -459,6 +460,45 @@ export class PostgresStore implements Store {
   }
   async deleteHealthDiary(userId: string) {
     await this.pool.query(`DELETE FROM ${this.t('health_diaries')} WHERE user_id = $1`, [userId]);
+  }
+  // Consent lives in the account profile. All three operations lock the account row first, so a write
+  // and a revocation are strictly ordered: a write after the revocation sees no consent and is refused.
+  async grantHealthDiaryConsent(userId: string, consent: HealthDiaryConsent) {
+    return this.tx(async (c) => {
+      const r = await c.query(`SELECT profile FROM ${this.t('users')} WHERE id = $1 FOR UPDATE`, [userId]);
+      if (!r.rowCount) return false;
+      if (r.rows[0].profile?.healthDiaryConsent) return true;
+      await c.query(
+        `UPDATE ${this.t('users')} SET profile = jsonb_set(profile, '{healthDiaryConsent}', $2::jsonb, true), row_updated_at = now() WHERE id = $1`,
+        [userId, JSON.stringify(consent)]
+      );
+      return true;
+    });
+  }
+  async putHealthDiaryWithConsent(userId: string, record: HealthDiaryRecord) {
+    return this.tx(async (c) => {
+      const r = await c.query(`SELECT profile FROM ${this.t('users')} WHERE id = $1 FOR UPDATE`, [userId]);
+      if (!r.rowCount) return 'no_user' as const;
+      if (!r.rows[0].profile?.healthDiaryConsent) return 'no_consent' as const;
+      await c.query(
+        `INSERT INTO ${this.t('health_diaries')} (user_id, data, updated_at) VALUES ($1, $2, $3)
+         ON CONFLICT (user_id) DO UPDATE SET data = EXCLUDED.data, updated_at = EXCLUDED.updated_at`,
+        [userId, JSON.stringify(record.data), record.updatedAt]
+      );
+      return 'ok' as const;
+    });
+  }
+  async revokeHealthDiaryConsent(userId: string) {
+    return this.tx(async (c) => {
+      const r = await c.query(`SELECT 1 FROM ${this.t('users')} WHERE id = $1 FOR UPDATE`, [userId]);
+      if (!r.rowCount) return false;
+      await c.query(`DELETE FROM ${this.t('health_diaries')} WHERE user_id = $1`, [userId]);
+      await c.query(
+        `UPDATE ${this.t('users')} SET profile = profile - 'healthDiaryConsent', row_updated_at = now() WHERE id = $1`,
+        [userId]
+      );
+      return true;
+    });
   }
 
   // ---------- backup / restore ----------
