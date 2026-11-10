@@ -70,6 +70,8 @@ export const Vinnie3D: React.FC<Vinnie3DProps> = ({
   const sceneRef = useRef<VinnieSceneHandle | null>(null);
   const machineRef = useRef(createMachine(typeof performance !== 'undefined' ? performance.now() : 0));
   const expiryTimer = useRef(0);
+  /** a reaction asked for while the 3D scene was still loading: played once it is ready */
+  const pendingReaction = useRef<VinnieTransientState | null>(null);
 
   const [plan, setPlan] = useState<RenderPlan>(() => planRendering(readEnvironment(), { reduceMotionSetting: settings.reduceMotion }));
   const [status, setStatus] = useState<Status>(plan.mode === 'webgl' ? 'loading' : 'fallback');
@@ -91,6 +93,7 @@ export const Vinnie3D: React.FC<Vinnie3DProps> = ({
 
   const react = useCallback(
     (type: VinnieTransientState) => {
+      if (!sceneRef.current && type !== 'blinking') pendingReaction.current = type;
       machineRef.current = trigger(machineRef.current, type, performance.now());
       sync();
     },
@@ -176,6 +179,11 @@ export const Vinnie3D: React.FC<Vinnie3DProps> = ({
         }
         sync();
         setStatus('webgl');
+        if (pendingReaction.current) {
+          const queued = pendingReaction.current;
+          pendingReaction.current = null;
+          react(queued);
+        }
       } catch (err) {
         if (cancelled) return;
         setFailReason(err instanceof Error ? err.message.slice(0, 80) : 'init-failed');
@@ -197,7 +205,7 @@ export const Vinnie3D: React.FC<Vinnie3DProps> = ({
     };
     // `animated` is handled by its own effect, not by rebuilding the scene
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [plan.mode, plan.quality, plan.fps, plan.dprMax, initKey]);
+  }, [plan.mode, plan.quality, plan.fps, plan.dprMax, initKey, react]);
 
   // ---- calm life: an occasional blink
   useEffect(() => {
