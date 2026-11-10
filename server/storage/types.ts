@@ -183,6 +183,11 @@ export interface StoreSnapshot {
   feedback: StoredFeedback[];
   tombstones: TombstoneRecord[];
   healthDiaries: Array<{ userId: string; data: HealthDiaryData; updatedAt: number }>;
+  /**
+   * Vinni AI 2.0 data of each person (settings, memory, favourites…). Absent in backups made before this feature existed:
+   * every reader treats a missing list as empty (see OPTIONAL_SNAPSHOT_COLLECTIONS).
+   */
+  aiProfiles?: Array<{ userId: string; data: unknown; updatedAt: number }>;
 }
 
 export type SnapshotCollection = Exclude<keyof StoreSnapshot, 'format' | 'version' | 'createdAt' | 'source'>;
@@ -197,7 +202,11 @@ export const SNAPSHOT_COLLECTIONS: SnapshotCollection[] = [
   'feedback',
   'tombstones',
   'healthDiaries',
+  'aiProfiles',
 ];
+
+/** Collections that older backups do not have. Their absence is not a defect; they count as empty. */
+export const OPTIONAL_SNAPSHOT_COLLECTIONS: SnapshotCollection[] = ['aiProfiles'];
 
 export interface ImportReport {
   imported: Record<SnapshotCollection, number>;
@@ -318,6 +327,12 @@ export interface Store {
   /** Atomically deletes the copy and removes the consent. False if the account is gone. */
   revokeHealthDiaryConsent(userId: string): Promise<boolean>;
 
+  // Assistant data of a person (one JSON document; encrypted by the application when AI_DATA_KEY is set)
+  getAiProfile(userId: string): Promise<{ data: unknown; updatedAt: number } | null>;
+  /** Compare-and-set: writes only if the stored updatedAt equals `expected` (null = nothing stored yet). */
+  putAiProfile(userId: string, record: { data: unknown; updatedAt: number }, expected: number | null): Promise<'ok' | 'conflict' | 'no_user'>;
+  deleteAiProfile(userId: string): Promise<void>;
+
   // Backup / restore
   exportSnapshot(): Promise<StoreSnapshot>;
   /** Imports into an EMPTY store only; refuses otherwise. Runs atomically where the backend allows. */
@@ -337,6 +352,7 @@ export function emptyImportReport(): ImportReport {
       feedback: 0,
       tombstones: 0,
       healthDiaries: 0,
+      aiProfiles: 0,
     },
     skipped: {},
   };

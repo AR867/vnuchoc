@@ -88,6 +88,7 @@ const FILES = [
   'feedback.json',
   'account_tombstones.json',
   'health_diaries.json',
+  'ai_profiles.json',
 ] as const;
 
 const emptyCollection = (): CollectionReport => ({
@@ -129,7 +130,7 @@ function readSources(sourceDir: string) {
     }
     status[f] = 'ok';
   }
-  const expectObject = ['users.json', 'sessions.json', 'health_diaries.json'];
+  const expectObject = ['users.json', 'sessions.json', 'health_diaries.json', 'ai_profiles.json'];
   for (const f of FILES) {
     if (data[f] === undefined) continue;
     const ok = expectObject.includes(f) ? isObj(data[f]) : Array.isArray(data[f]);
@@ -634,6 +635,33 @@ export async function migrateJsonToPostgres(opts: {
         ts(raw.updatedAt),
       ]);
       hdReport.inserted++;
+    }
+
+    // ---------------- assistant data (Vinni AI 2.0; only deployments that already used it) ----------------
+    const apReport = coll('aiProfiles');
+    for (const [userId, raw] of Object.entries((src.data['ai_profiles.json'] as Record<string, any>) || {})) {
+      apReport.source++;
+      if (!isObj(raw) || raw.data === undefined || raw.data === null || typeof raw.data !== 'object' || Array.isArray(raw.data) || !isNum(raw.updatedAt)) {
+        quarantine('ai_profiles.json', apReport, 'invalid_record', { userId, raw });
+        continue;
+      }
+      if (isDeleted(userId)) {
+        apReport.skipped++;
+        reason(apReport, 'owner_deleted');
+        continue;
+      }
+      if (!(await userExists(userId))) {
+        quarantine('ai_profiles.json', apReport, 'orphan_user_missing', { userId, raw });
+        continue;
+      }
+      const existing = await client.query(`SELECT data FROM ${t('ai_profiles')} WHERE user_id = $1`, [userId]);
+      if (existing.rowCount) {
+        if (canonicalJson(existing.rows[0].data) === canonicalJson(raw.data)) apReport.alreadyPresent++;
+        else quarantine('ai_profiles.json', apReport, 'exists_with_different_data', { userId, raw }, true);
+        continue;
+      }
+      await client.query(`INSERT INTO ${t('ai_profiles')} (user_id, data, updated_at) VALUES ($1, $2, $3)`, [userId, JSON.stringify(raw.data), ts(raw.updatedAt)]);
+      apReport.inserted++;
     }
 
     // ---------------- verification: read every migrated account back ----------------

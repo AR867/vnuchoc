@@ -153,7 +153,7 @@ export class PostgresStore implements Store {
 
   async deleteUserCascade(id: string, tombstoneHash: string) {
     await this.tx(async (c) => {
-      // Sessions, challenges, conversations, family links, rooms and the health diary are removed
+      // Sessions, challenges, conversations, family links, rooms, the health diary and the assistant data are removed
       // by ON DELETE CASCADE; suggestions keep the text with user_id set to NULL.
       // Private tickets go with the account; public suggestions stay without the name and the screenshot (the foreign key
       // then unlinks them from the account).
@@ -208,6 +208,33 @@ export class PostgresStore implements Store {
       `SELECT count(*)::int AS total, count(recovered_at)::int AS recovered FROM ${this.t('users')}`
     );
     return { total: r.rows[0].total, recovered: r.rows[0].recovered };
+  }
+
+  // ---------- assistant data ----------
+  async getAiProfile(userId: string) {
+    const r = await this.pool.query(`SELECT data, updated_at FROM ${this.t('ai_profiles')} WHERE user_id = $1`, [userId]);
+    return r.rowCount ? { data: r.rows[0].data, updatedAt: Number(r.rows[0].updated_at) } : null;
+  }
+  async putAiProfile(userId: string, record: { data: unknown; updatedAt: number }, expected: number | null) {
+    return this.tx(async (c) => {
+      const u = await c.query(`SELECT 1 FROM ${this.t('users')} WHERE id = $1 FOR SHARE`, [userId]);
+      if (!u.rowCount) return 'no_user' as const;
+      if (expected === null) {
+        const ins = await c.query(
+          `INSERT INTO ${this.t('ai_profiles')} (user_id, data, updated_at) VALUES ($1, $2, $3) ON CONFLICT (user_id) DO NOTHING`,
+          [userId, JSON.stringify(record.data), record.updatedAt]
+        );
+        return ins.rowCount ? ('ok' as const) : ('conflict' as const);
+      }
+      const upd = await c.query(
+        `UPDATE ${this.t('ai_profiles')} SET data = $2, updated_at = GREATEST($3::bigint, updated_at + 1) WHERE user_id = $1 AND updated_at = $4`,
+        [userId, JSON.stringify(record.data), record.updatedAt, expected]
+      );
+      return upd.rowCount ? ('ok' as const) : ('conflict' as const);
+    });
+  }
+  async deleteAiProfile(userId: string) {
+    await this.pool.query(`DELETE FROM ${this.t('ai_profiles')} WHERE user_id = $1`, [userId]);
   }
 
   // ---------- sessions & challenges ----------
@@ -578,6 +605,11 @@ export class PostgresStore implements Store {
           data: r.data,
           updatedAt: Number(r.updated_at),
         })),
+        aiProfiles: (await q(`SELECT user_id, data, updated_at FROM ${this.t('ai_profiles')} ORDER BY user_id`)).map((r) => ({
+          userId: r.user_id,
+          data: r.data,
+          updatedAt: Number(r.updated_at),
+        })),
       };
       await c.query('COMMIT');
       return snapshot;
@@ -658,6 +690,10 @@ export class PostgresStore implements Store {
           d.updatedAt,
         ]);
         report.imported.healthDiaries++;
+      }
+      for (const a of snapshot.aiProfiles ?? []) {
+        await c.query(`INSERT INTO ${this.t('ai_profiles')} (user_id, data, updated_at) VALUES ($1, $2, $3)`, [a.userId, JSON.stringify(a.data), a.updatedAt]);
+        report.imported.aiProfiles++;
       }
     });
     return report;

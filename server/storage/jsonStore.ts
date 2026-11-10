@@ -120,6 +120,9 @@ export class JsonStore implements Store {
   private diaries(): Record<string, HealthDiaryRecord> {
     return this.read<Record<string, HealthDiaryRecord>>('health_diaries.json', {}, this.isObj);
   }
+  private aiProfiles(): Record<string, { data: unknown; updatedAt: number }> {
+    return this.read<Record<string, { data: unknown; updatedAt: number }>>('ai_profiles.json', {}, this.isObj);
+  }
 
   private loadSessions() {
     const raw = this.read<Record<string, SessionRecord>>('sessions.json', {}, this.isObj);
@@ -199,6 +202,11 @@ export class JsonStore implements Store {
       delete diaries[id];
       this.write('health_diaries.json', diaries);
     }
+    const ai = this.aiProfiles();
+    if (ai[id]) {
+      delete ai[id];
+      this.write('ai_profiles.json', ai);
+    }
     for (const [t2, s] of this.sessions) if (s.userId === id) this.sessions.delete(t2);
     for (const [t3, c] of this.challenges) if (c.userId === id) this.challenges.delete(t3);
     this.saveSessions();
@@ -261,6 +269,16 @@ export class JsonStore implements Store {
       }
     }
     if (diaryChanged) this.write('health_diaries.json', diaries);
+    const aiAll = this.aiProfiles();
+    let aiChanged = false;
+    for (const id of Object.keys(aiAll)) {
+      if (gone(id)) {
+        delete aiAll[id];
+        aiChanged = true;
+        leftovers++;
+      }
+    }
+    if (aiChanged) this.write('ai_profiles.json', aiAll);
     let sessionsChanged = false;
     for (const [t, s] of this.sessions) if (gone(s.userId)) { this.sessions.delete(t); sessionsChanged = true; leftovers++; }
     for (const [t, c] of this.challenges) if (gone(c.userId)) this.challenges.delete(t);
@@ -469,6 +487,28 @@ export class JsonStore implements Store {
     return { total: list.length, helpfulCount: list.filter((x) => x.helpful === true).length };
   }
 
+  // ---------- assistant data ----------
+  async getAiProfile(userId: string) {
+    return this.aiProfiles()[userId] || null;
+  }
+  async putAiProfile(userId: string, record: { data: unknown; updatedAt: number }, expected: number | null) {
+    if (!this.users()[userId]) return 'no_user' as const;
+    const all = this.aiProfiles();
+    const cur = all[userId];
+    if ((cur?.updatedAt ?? null) !== expected) return 'conflict' as const;
+    // updatedAt grows on every write, so compare-and-set cannot mistake two different writes for one
+    all[userId] = { data: record.data, updatedAt: Math.max(record.updatedAt, (cur?.updatedAt ?? 0) + 1) };
+    this.write('ai_profiles.json', all);
+    return 'ok' as const;
+  }
+  async deleteAiProfile(userId: string) {
+    const all = this.aiProfiles();
+    if (all[userId]) {
+      delete all[userId];
+      this.write('ai_profiles.json', all);
+    }
+  }
+
   // ---------- health diary ----------
   async getHealthDiary(userId: string) {
     return this.diaries()[userId] || null;
@@ -541,6 +581,7 @@ export class JsonStore implements Store {
       feedback: this.feedback(),
       tombstones: this.tombstones(),
       healthDiaries: Object.entries(this.diaries()).map(([userId, r]) => ({ userId, data: r.data, updatedAt: r.updatedAt })),
+      aiProfiles: Object.entries(this.aiProfiles()).map(([userId, r]) => ({ userId, data: r.data, updatedAt: r.updatedAt })),
     };
   }
 
@@ -552,7 +593,8 @@ export class JsonStore implements Store {
       this.rooms().length === 0 &&
       this.feedback().length === 0 &&
       this.suggestions().filter((s) => !isSeedSuggestion(s)).length === 0 &&
-      Object.keys(this.diaries()).length === 0
+      Object.keys(this.diaries()).length === 0 &&
+      Object.keys(this.aiProfiles()).length === 0
     );
   }
 
@@ -579,6 +621,10 @@ export class JsonStore implements Store {
     for (const d of snapshot.healthDiaries) diaries[d.userId] = { data: d.data, updatedAt: d.updatedAt };
     this.write('health_diaries.json', diaries);
     report.imported.healthDiaries = snapshot.healthDiaries.length;
+    const aiProfiles: Record<string, { data: unknown; updatedAt: number }> = {};
+    for (const a of snapshot.aiProfiles ?? []) aiProfiles[a.userId] = { data: a.data, updatedAt: a.updatedAt };
+    this.write('ai_profiles.json', aiProfiles);
+    report.imported.aiProfiles = (snapshot.aiProfiles ?? []).length;
     // Session tokens exist in snapshots only as hashes; the JSON format needs clear tokens,
     // so people simply sign in again after a restore into JSON storage.
     report.skipped.sessions_hash_only = snapshot.sessions.length;

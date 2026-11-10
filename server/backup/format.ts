@@ -14,7 +14,7 @@
 import crypto from 'crypto';
 import zlib from 'zlib';
 import type { SnapshotCollection, StoreSnapshot } from '../storage/types.ts';
-import { SNAPSHOT_COLLECTIONS } from '../storage/types.ts';
+import { SNAPSHOT_COLLECTIONS, OPTIONAL_SNAPSHOT_COLLECTIONS } from '../storage/types.ts';
 import { canonicalJson, normalizeUsername } from '../storage/rowMapping.ts';
 
 const MAGIC = Buffer.from('VNBK', 'ascii');
@@ -157,6 +157,7 @@ export function validateSnapshot(snapshot: StoreSnapshot, manifest?: BackupManif
   const problems: string[] = [];
   if (snapshot?.format !== 'vnuchok-snapshot' || snapshot.version !== 1) problems.push('unknown snapshot format');
   for (const c of SNAPSHOT_COLLECTIONS) {
+    if (OPTIONAL_SNAPSHOT_COLLECTIONS.includes(c) && (snapshot as any)?.[c] === undefined) continue; // older backups
     if (!Array.isArray((snapshot as any)?.[c])) problems.push(`collection ${c} is missing`);
   }
   const counts = countSnapshot(snapshot);
@@ -186,11 +187,13 @@ export function validateSnapshot(snapshot: StoreSnapshot, manifest?: BackupManif
     if (l.helperUserId) ref('family link (helper)', l.helperUserId);
   }
   for (const d of snapshot.healthDiaries) ref('health diary', d.userId);
+  for (const a of snapshot.aiProfiles ?? []) ref('assistant data', a.userId);
   for (const r of snapshot.videoRooms) if (r.hostUserId) ref('video room', r.hostUserId);
 
   if (manifest) {
     for (const c of SNAPSHOT_COLLECTIONS) {
-      if (manifest.counts?.[c] !== counts[c]) problems.push(`count mismatch in ${c}`);
+      const declared = manifest.counts?.[c] ?? (OPTIONAL_SNAPSHOT_COLLECTIONS.includes(c) ? 0 : undefined); // an older manifest has no such count
+      if (declared !== counts[c]) problems.push(`count mismatch in ${c}`);
     }
     if (manifest.snapshotSha256 !== sha256Hex(canonicalJson(snapshot))) problems.push('snapshot checksum mismatch');
   }

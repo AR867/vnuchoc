@@ -207,6 +207,7 @@ function idsOf(s: StoreSnapshot): Record<SnapshotCollection, string[]> {
     feedback: s.feedback.map((f) => f.id),
     tombstones: s.tombstones.map((t) => t.idHash),
     healthDiaries: s.healthDiaries.map((d) => d.userId),
+    aiProfiles: (s.aiProfiles ?? []).map((a) => a.userId),
   };
 }
 
@@ -289,7 +290,7 @@ export function applyDeletionLedger(
 ): { snapshot: StoreSnapshot; removed: Record<string, number> } {
   const isDeleted = (id: unknown) => typeof id === 'string' && deleted.has(sha256Hex(id)) ;
   const goneIds = new Set(snapshot.users.filter((u) => isDeleted(u.id)).map((u) => u.id));
-  const removed = { users: 0, sessions: 0, conversations: 0, familyLinks: 0, videoRooms: 0, healthDiaries: 0, suggestionsUnlinked: 0, suggestionsRemoved: 0 };
+  const removed = { users: 0, sessions: 0, conversations: 0, familyLinks: 0, videoRooms: 0, healthDiaries: 0, aiProfiles: 0, suggestionsUnlinked: 0, suggestionsRemoved: 0 };
   const keep = <T,>(list: T[], gone: (x: T) => boolean, counter: keyof typeof removed) =>
     list.filter((x) => {
       if (gone(x)) {
@@ -306,6 +307,8 @@ export function applyDeletionLedger(
     familyLinks: keep(snapshot.familyLinks, (l) => goneIds.has(l.primaryUserId) || (l.helperUserId !== undefined && goneIds.has(l.helperUserId)), 'familyLinks'),
     videoRooms: keep(snapshot.videoRooms, (r) => r.hostUserId !== undefined && goneIds.has(r.hostUserId), 'videoRooms'),
     healthDiaries: keep(snapshot.healthDiaries, (d) => goneIds.has(d.userId), 'healthDiaries'),
+    // Assistant data (memory, notes, document texts…) of a deleted person goes with the account — also from old backups.
+    ...(snapshot.aiProfiles ? { aiProfiles: keep(snapshot.aiProfiles, (a) => goneIds.has(a.userId), 'aiProfiles') } : {}),
     // As in the live database: private tickets of a deleted person go, public suggestions stay without link, name, screenshot.
     suggestions: snapshot.suggestions
       .filter((t) => {

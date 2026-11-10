@@ -17,6 +17,8 @@ import { createAssistant } from './server/ai/index.ts';
 import { mountAiRoutes } from './server/ai/routes.ts';
 import { knowledgeFor, scamHints } from './server/ai/services.ts';
 import { searchWeb, readPage } from './server/ai/web.ts';
+import { ProfileService, parseDataKey } from './server/ai/profile.ts';
+import { mountProfileRoutes } from './server/ai/profileRoutes.ts';
 import {
   RUSSIAN_CITIES_COORDS,
   interpretWmoWeatherCode,
@@ -645,10 +647,30 @@ app.get('/api/news', async (_req: Request, res: Response) => {
 
 // ----------------- Vinni AI 2.0: routes (server/ai) -----------------
 // The provider key, models and limits are read on the server only. Nothing here reaches a browser.
+// The person's own assistant data (settings, memory, favourites, notes…) is kept encrypted when AI_DATA_KEY is set;
+// in production, without that key, personal memory and saved documents are switched off rather than kept in clear text.
+let aiDataKey: Buffer | null = null;
+try {
+  aiDataKey = parseDataKey(process.env.AI_DATA_KEY);
+} catch (err: any) {
+  console.error(`[ai] ${err.message}`);
+  process.exit(1);
+}
+const aiProfile = new ProfileService({
+  store: {
+    getAiProfile: (id) => store.getAiProfile(id),
+    putAiProfile: (id, rec, expected) => store.putAiProfile(id, rec, expected),
+    deleteAiProfile: (id) => store.deleteAiProfile(id),
+  },
+  key: aiDataKey,
+  requireKeyForPersonalData: process.env.NODE_ENV === 'production',
+  documentRetentionDays: positiveIntEnv('AI_DOCUMENT_RETENTION_DAYS', 30),
+});
 const assistant = createAssistant({
   sessionSecret: SESSION_SECRET,
   log: (l) => console.info(`[ai] ${JSON.stringify(l)}`),
   services: {
+    profile: aiProfile,
     searchWeb: (query, signal) => searchWeb(assistant.provider, assistant.cfg, query, signal),
     readPage: (url, signal) => readPage(url, { signal, log: (l) => console.info(`[ai] ${JSON.stringify(l)}`) }),
     findNews: (topic) => {
@@ -677,7 +699,16 @@ mountAiRoutes({
   recordCall: (key) => aiBudgetLimiter.recordCloudCall(key),
   rateLimit: checkRateLimit,
   scamHints,
+  loadMemory: (userId) => aiProfile.activeMemoryTexts(userId),
+  loadWebSearchPref: async (userId) => (await aiProfile.get(userId)).settings.webSearch,
   log: (l) => console.info(`[ai] ${JSON.stringify(l)}`),
+});
+mountProfileRoutes({
+  app,
+  profile: aiProfile,
+  getUserId: async (req) => (await getSessionUser(req))?.id ?? null,
+  rateLimit: checkRateLimit,
+  sanitize: sanitizeText,
 });
 
 // ----------------- Real Authentication API -----------------

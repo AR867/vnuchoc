@@ -49,6 +49,7 @@ const counts = (o: Partial<Record<SnapshotCollection, number>>): Record<Snapshot
   feedback: 0,
   tombstones: 0,
   healthDiaries: 0,
+  aiProfiles: 0,
   ...o,
 });
 
