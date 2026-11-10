@@ -60,9 +60,10 @@ test('миграция переносит корректные данные, а 
   assert.equal(r.collections.users.reasons.invalid_password_hash, 1);
   assert.equal(r.collections.users.reasons.key_id_mismatch, 1);
   assert.equal(r.collections.users.reasons.invalid_record, 1);
-  assert.equal(r.collections.sessions.inserted, expected.validSessions);
-  assert.equal(r.collections.sessions.reasons.expired, 1);
-  assert.equal(r.collections.sessions.reasons.user_missing, 1);
+  // Sessions are never migrated (audit M5): everybody signs in once more.
+  assert.equal(r.collections.sessions.inserted, 0);
+  assert.equal(r.collections.sessions.reasons.not_migrated, r.collections.sessions.source);
+  assert.ok(r.collections.sessions.source >= expected.validSessions);
   assert.equal(r.collections.conversations.inserted, expected.validConversations);
   assert.equal(r.collections.conversations.reasons.duplicate_in_source, 1);
   assert.equal(r.collections.conversations.reasons.orphan_user_missing, 1);
@@ -156,7 +157,7 @@ test('dry-run ничего не записывает, но выдаёт полн
   assert.equal(await count(schema, 'migration_quarantine'), 0);
 });
 
-test('после миграции аккаунты входят через сервер на PostgreSQL; 2FA, сессии и переписки сохранены', { skip }, async () => {
+test('после миграции аккаунты входят через сервер на PostgreSQL; 2FA и переписки сохранены', { skip }, async () => {
   const { dir, expected } = stand(6);
   const schema = await freshSchema();
   await migrateJsonToPostgres({ sourceDir: dir, pool: pool!, schema });
@@ -177,11 +178,15 @@ test('после миграции аккаунты входят через се�
     assert.equal(l0.body.twoFactorRequired, true);
     const v = await api(server, 'POST', '/api/auth/2fa/verify-login', { tempToken: l0.body.tempToken, code: '123456' });
     assert.equal(v.status, 200);
-    // The migrated admin flag is honoured (no ADMIN_USER_IDS configured).
+    // An old session token from the export does NOT work after migration (audit M5) — the person signs in again.
     const sessions = JSON.parse(fs.readFileSync(path.join(dir, 'sessions.json'), 'utf-8'));
-    const [token, s] = Object.entries<any>(sessions).find(([, x]) => x.expiresAt > Date.now())!;
+    const [token] = Object.entries<any>(sessions).find(([, x]) => x.expiresAt > Date.now())!;
     const me = await api(server, 'GET', '/api/auth/me', undefined, token);
-    assert.equal(me.body.user.id, s.userId, 'an existing session keeps working after migration');
+    assert.equal(me.body.user, null, 'a session token from the export is not accepted');
+    // The admin flag of the export is not honoured either (audit M4): the account exists, but without administrator rights.
+    const adminLogin = await api(server, 'POST', '/api/auth/login', { username: 'Тест Пользователь 1', password: expected.passwords['Тест Пользователь 1'] });
+    assert.equal(adminLogin.status, 200);
+    assert.notEqual((await api(server, 'GET', '/api/admin/status', undefined, adminLogin.body.token)).status, 200, 'нет прав администратора из экспорта');
     // Wrong password still fails.
     const bad = await api(server, 'POST', '/api/auth/login', { username: name1, password: 'wrong-pass' });
     assert.equal(bad.status, 401);

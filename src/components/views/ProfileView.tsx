@@ -1,3 +1,4 @@
+import { PasswordAndSessionsCard } from '../PasswordAndSessionsCard';
 import React, { useState, useEffect, useMemo } from 'react';
 import {
   LogOut,
@@ -1051,6 +1052,8 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                 )}
               </div>
             )}
+
+            <PasswordAndSessionsCard twoFactorEnabled={Boolean(user?.twoFactorEnabled)} onSignedOutEverywhere={onReturnHome} />
 
             {/* Account Actions */}
             <div className="pt-4 border-t border-slate-100 dark:border-slate-800 space-y-2.5">

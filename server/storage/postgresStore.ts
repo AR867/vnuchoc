@@ -50,7 +50,7 @@ import type {
   StoredUser,
   StoredVideoRoom,
 } from './types.ts';
-import { emptyImportReport, DELETED_AUTHOR_NAME } from './types.ts';
+import { emptyImportReport, DELETED_AUTHOR_NAME, FAMILY_INVITE_TTL_MS } from './types.ts';
 
 const hashToken = (t: string) => crypto.createHash('sha256').update(t, 'utf8').digest('hex');
 const isSeed = (id: string) => id.startsWith('sug_seed_');
@@ -231,6 +231,13 @@ export class PostgresStore implements Store {
   async deleteSession(token: string) {
     await this.pool.query(`DELETE FROM ${this.t('sessions')} WHERE token_hash = $1`, [hashToken(token)]);
   }
+  async deleteUserSessions(userId: string, keepToken?: string) {
+    const r = keepToken
+      ? await this.pool.query(`DELETE FROM ${this.t('sessions')} WHERE user_id = $1 AND token_hash <> $2`, [userId, hashToken(keepToken)])
+      : await this.pool.query(`DELETE FROM ${this.t('sessions')} WHERE user_id = $1`, [userId]);
+    await this.pool.query(`DELETE FROM ${this.t('auth_challenges')} WHERE user_id = $1`, [userId]);
+    return r.rowCount ?? 0;
+  }
   async countActiveSessions(now: number) {
     const r = await this.pool.query(`SELECT count(*)::int AS n FROM ${this.t('sessions')} WHERE expires_at > $1`, [now]);
     return r.rows[0].n;
@@ -329,6 +336,7 @@ export class PostgresStore implements Store {
       );
       if (!r.rowCount) return { status: 'not_found' } as const;
       const link = rowToFamily(r.rows[0]);
+      if (now - link.createdAt > FAMILY_INVITE_TTL_MS) return { status: 'expired' } as const;
       if (link.primaryUserId === helperId) return { status: 'self_invite' } as const;
       link.helperUserId = helperId;
       link.helperUsername = helperUsername;

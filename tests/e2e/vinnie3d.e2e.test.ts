@@ -434,7 +434,9 @@ function axeSource(): string {
 }
 
 test('доступность (axe-core, WCAG 2.x A/AA): в новых блоках главной и помощника нет серьёзных нарушений', { ...T, skip }, async () => {
-  const { ctx, page } = await newPage();
+  // axe-core is injected as inline script by the test tool; the Content-Security-Policy (release 1.1) rightly forbids that for
+  // pages, so this one context lets the TEST TOOL in. The policy itself is verified in tests/e2e/csp.e2e.test.ts.
+  const { ctx, page } = await newPage({ bypassCSP: true });
   try {
     const run = async (url: string, include: string[]) => {
       await page.goto(`${server.baseUrl}${url}`, { waitUntil: 'networkidle' });

@@ -445,6 +445,33 @@ export const api = {
     setStoredToken(null);
   },
 
+  async changePassword(username: string | undefined, currentPassword: string, newPassword: string, code?: string): Promise<{ ok: boolean; error?: string; message?: string; otherSessionsEnded?: number }> {
+    try {
+      const res = await fetch(`${API_BASE}/api/auth/change-password`, {
+        method: 'POST',
+        headers: getHeaders(true),
+        body: JSON.stringify({ currentPassword, newPassword, ...(code ? { code } : {}) }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) return { ok: false, error: data.error || 'failed', message: data.message };
+      // Tokens sealed before the change hold the OLD password: the person gets a fresh one for this device.
+      if (username && data.recoveryToken) saveRecoveryToken(username, data.recoveryToken);
+      return { ok: true, otherSessionsEnded: data.otherSessionsEnded };
+    } catch {
+      return { ok: false, error: 'network' };
+    }
+  },
+
+  async logoutAll(): Promise<boolean> {
+    try {
+      const res = await fetch(`${API_BASE}/api/auth/logout-all`, { method: 'POST', headers: getHeaders(false) });
+      if (res.ok) setStoredToken(null);
+      return res.ok;
+    } catch {
+      return false;
+    }
+  },
+
   async toggleFavorite(instructionId: string): Promise<string[]> {
     try {
       const res = await fetch(`${API_BASE}/api/auth/favorites/toggle`, {

@@ -32,7 +32,7 @@ import type {
   StoredVideoRoom,
   TombstoneRecord,
 } from './types.ts';
-import { emptyImportReport, DELETED_AUTHOR_NAME } from './types.ts';
+import { emptyImportReport, DELETED_AUTHOR_NAME, FAMILY_INVITE_TTL_MS } from './types.ts';
 
 export class StorageCorruptedError extends Error {
   constructor(file: string) {
@@ -294,6 +294,18 @@ export class JsonStore implements Store {
   async deleteSession(token: string) {
     if (this.sessions.delete(token)) this.saveSessions();
   }
+  async deleteUserSessions(userId: string, keepToken?: string) {
+    let n = 0;
+    for (const [token, s] of this.sessions) {
+      if (s.userId === userId && token !== keepToken) {
+        this.sessions.delete(token);
+        n++;
+      }
+    }
+    for (const [token, c] of this.challenges) if (c.userId === userId) this.challenges.delete(token);
+    if (n) this.saveSessions();
+    return n;
+  }
   async countActiveSessions(now: number) {
     let n = 0;
     for (const s of this.sessions.values()) if (s.expiresAt > now) n++;
@@ -362,6 +374,7 @@ export class JsonStore implements Store {
     const all = this.family();
     const target = all.find((l) => String(l.inviteCode).toUpperCase() === code && l.status === 'pending');
     if (!target) return { status: 'not_found' };
+    if (now - target.createdAt > FAMILY_INVITE_TTL_MS) return { status: 'expired' };
     if (target.primaryUserId === helperId) return { status: 'self_invite' };
     target.helperUserId = helperId;
     target.helperUsername = helperUsername;

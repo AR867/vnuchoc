@@ -257,11 +257,18 @@ export async function migrateJsonToPostgres(opts: {
           warn('user_backup_codes_invalid_removed');
         }
       }
-      for (const f of ['twoFactorEnabled', 'isAdmin'] as const) {
+      for (const f of ['twoFactorEnabled'] as const) {
         if (u[f] !== undefined && typeof u[f] !== 'boolean') {
           u[f] = u[f] === true || u[f] === 'true';
           warn(`user_${f}_coerced`);
         }
+      }
+      // Administrator rights are never taken from an export (audit M4): whoever can edit the file could grant them to themselves.
+      // They are given again on purpose (ADMIN_USER_IDS) after the migration.
+      if (u.isAdmin !== undefined || u.adminGrantedAt !== undefined) {
+        delete u.isAdmin;
+        delete u.adminGrantedAt;
+        warn('user_admin_flag_not_migrated');
       }
       for (const f of ['twoFactorSecret', 'twoFactorPendingSecret'] as const) {
         if (u[f] !== undefined && !isStr(u[f], 1, 256)) {
@@ -317,37 +324,13 @@ export async function migrateJsonToPostgres(opts: {
     };
 
     // ---------------- sessions ----------------
+    // Sessions are NOT migrated (audit M5). The JSON store keeps session tokens in the clear, so an export that was ever copied or
+    // shared would hand out working sign-ins; the people simply sign in once more. Nothing about the accounts is lost.
     const sessionsReport = coll('sessions');
-    for (const [token, s] of Object.entries((src.data['sessions.json'] as Record<string, any>) || {})) {
+    for (const _token of Object.keys((src.data['sessions.json'] as Record<string, any>) || {})) {
       sessionsReport.source++;
-      if (!isObj(s) || !isStr(token, 16, 512) || !isNum(s.expiresAt)) {
-        sessionsReport.skipped++;
-        reason(sessionsReport, 'invalid');
-        continue;
-      }
-      if (s.expiresAt <= now) {
-        sessionsReport.skipped++;
-        reason(sessionsReport, 'expired');
-        continue;
-      }
-      if (isDeleted(s.userId)) {
-        sessionsReport.skipped++;
-        reason(sessionsReport, 'owner_deleted');
-        continue;
-      }
-      if (!(await userExists(s.userId))) {
-        // Session tokens are secrets: they are not quarantined, just not migrated.
-        sessionsReport.skipped++;
-        reason(sessionsReport, 'user_missing');
-        continue;
-      }
-      const tokenHash = crypto.createHash('sha256').update(token, 'utf8').digest('hex');
-      const r = await client.query(
-        `INSERT INTO ${t('sessions')} (token_hash, user_id, expires_at) VALUES ($1, $2, $3) ON CONFLICT (token_hash) DO NOTHING`,
-        [tokenHash, s.userId, ts(s.expiresAt)]
-      );
-      if (r.rowCount) sessionsReport.inserted++;
-      else sessionsReport.alreadyPresent++;
+      sessionsReport.skipped++;
+      reason(sessionsReport, 'not_migrated');
     }
 
     // ---------------- conversations ----------------

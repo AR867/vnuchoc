@@ -56,8 +56,10 @@ import { deleteAccount, revokeHealthConsent } from './server/deletion/lifecycle.
 import { JournalUnavailableError } from './server/deletion/journal.ts';
 import { buildAssetLinks, buildAasa } from './server/androidLinks.ts';
 import { NEW_LINK_RIGHTS, SHARE_TYPES, shareDenied, type ShareType } from './server/familyPermissions.ts';
+import { FAMILY_INVITE_TTL_MS } from './server/storage/types.ts';
 import { livezBody, readyzResult, publicHealthResult } from './server/health.ts';
 import { parseTrustProxyHops } from './server/proxyConfig.ts';
+import { buildCsp, inlineScriptHashes } from './server/securityHeaders.ts';
 import { detectEmergency, emergencyReply, guardAnswer, boundHistory, HEALTH_POLICY_PROMPT, GENERAL_HONESTY_PROMPT } from './server/assistantSafety.ts';
 import { looksLikeHealthQuestion } from './src/utils/healthSafety.ts';
 import { CACHE_TTL_MS, makeFetchText, newsSourcesFromEnv, refreshNews, toApiResponse, type NewsCache } from './server/news.ts';
@@ -401,9 +403,26 @@ app.set('trust proxy', trustProxyHops);
 
 const PRIMARY_DOMAIN = (process.env.PRIMARY_DOMAIN || '').trim().toLowerCase().replace(/\.+$/, '');
 
+// Content-Security-Policy (server/securityHeaders.ts): production serves the built client, whose single inline script is allowed by
+// its hash. The development server (Vite) injects its own inline code, so it runs without the policy.
+// VNUCHOK_DISABLE_CSP=1 is an emergency switch for a deployment that must serve extra third-party scripts; it is logged.
+let cspHeader: string | null = null;
+if (process.env.NODE_ENV === 'production' && process.env.VNUCHOK_DISABLE_CSP !== '1') {
+  try {
+    const built = fs.readFileSync(path.join(__dirname, 'dist', 'index.html'), 'utf-8');
+    cspHeader = buildCsp({ scriptHashes: inlineScriptHashes(built) });
+  } catch {
+    console.warn('[security] dist/index.html не найден: Content-Security-Policy не включена (соберите клиент: npm run build).');
+  }
+} else if (process.env.VNUCHOK_DISABLE_CSP === '1') {
+  console.warn('[security] VNUCHOK_DISABLE_CSP=1: Content-Security-Policy ОТКЛЮЧЕНА по явной настройке.');
+}
+
 // Security headers & canonical www -> root domain redirect middleware
 app.use((req: Request, res: Response, next: NextFunction) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'DENY');
+  if (cspHeader) res.setHeader('Content-Security-Policy', cspHeader);
   res.setHeader('X-XSS-Protection', '1; mode=block');
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
   res.setHeader('Permissions-Policy', 'camera=(), microphone=(self), geolocation=(), payment=()');
@@ -1071,7 +1090,7 @@ app.post('/api/auth/2fa/setup', ah(async (req: Request, res: Response) => {
       alreadyEnabled = true;
       return false;
     }
-    u.twoFactorPendingSecret = u.twoFactorPendingSecret || generateBase32Secret(10);
+    u.twoFactorPendingSecret = u.twoFactorPendingSecret || generateBase32Secret();
     u.twoFactorPendingBackupCodes =
       Array.isArray(u.twoFactorPendingBackupCodes) && u.twoFactorPendingBackupCodes.length > 0
         ? u.twoFactorPendingBackupCodes
@@ -1352,6 +1371,70 @@ app.post('/api/auth/logout', ah(async (req: Request, res: Response) => {
   return res.json({ status: 'ok' });
 }));
 
+// Change the password (audit SEC-16): the current password (and a 2FA code when 2FA is on) is required, every OTHER sign-in of the
+// account ends at once (a stolen session dies with the old password), and the person gets a fresh recovery token.
+app.post('/api/auth/change-password', ah(async (req: Request, res: Response) => {
+  const user = await getSessionUser(req);
+  if (!user) {
+    return res.status(401).json({ error: 'unauthorized' });
+  }
+  // Only FAILED proofs of identity (wrong current password or code) count towards the limit, not typos in the new password.
+  const pwFailKey = `pw-change-fail:${user.id}`;
+  if (rateLimiter.isBlocked(pwFailKey, 5)) {
+    return res.status(429).json({ error: 'rate_limited', message: 'Слишком много неверных попыток. Подождите 15 минут.' });
+  }
+  const { currentPassword, newPassword, code } = req.body || {};
+  if (typeof currentPassword !== 'string' || !currentPassword || typeof newPassword !== 'string' || !newPassword) {
+    return res.status(400).json({ error: 'missing_fields', message: 'Введите текущий и новый пароль.' });
+  }
+  if (!verifyPasswordHash(currentPassword, user.salt, user.passwordHash)) {
+    rateLimiter.hit(pwFailKey, 5, 15 * 60 * 1000);
+    return res.status(403).json({ error: 'wrong_password', message: 'Текущий пароль неверен. Пароль не изменён.' });
+  }
+  let remainingBackupCodes: string[] | null = null;
+  if (user.twoFactorEnabled && user.twoFactorSecret) {
+    if (typeof code === 'undefined' || code === null || code === '') {
+      return res.status(400).json({ error: 'two_factor_required', message: 'Введите код из приложения-аутентификатора или резервный код.' });
+    }
+    const check = checkSecondFactor(user.twoFactorSecret, user.twoFactorBackupCodes, code);
+    if (!check.ok) {
+      rateLimiter.hit(pwFailKey, 5, 15 * 60 * 1000);
+      return res.status(403).json({ error: 'invalid_2fa_code', message: 'Код не подошёл. Пароль не изменён.' });
+    }
+    if (check.method === 'backup') remainingBackupCodes = check.remainingBackupCodes;
+  }
+  const passVal = validatePassword(newPassword);
+  if (!passVal.valid) {
+    return res.status(400).json({ error: passVal.error || 'weak_password', message: 'Новый пароль слишком простой.' });
+  }
+  if (newPassword === currentPassword) {
+    return res.status(400).json({ error: 'same_password', message: 'Новый пароль должен отличаться от текущего.' });
+  }
+  const salt = crypto.randomBytes(16).toString('hex');
+  const passwordHash = hashPassword(newPassword, salt);
+  const updated = await store.updateUser(user.id, (u) => {
+    u.salt = salt;
+    u.passwordHash = passwordHash;
+    if (remainingBackupCodes) u.twoFactorBackupCodes = remainingBackupCodes;
+  });
+  if (!updated) return res.status(404).json({ error: 'user_not_found' });
+  const ended = await store.deleteUserSessions(user.id, sessionTokenOf(req));
+  rateLimiter.reset(pwFailKey);
+  rateLimiter.reset(`login-fail:${normalizeUsernameLookup(user.username).slice(0, 120)}`);
+  return res.json({ status: 'ok', otherSessionsEnded: ended, recoveryToken: issueRecoveryToken(updated) });
+}));
+
+// «Sign out everywhere»: ends every session of the account, this one included.
+app.post('/api/auth/logout-all', ah(async (req: Request, res: Response) => {
+  const user = await getSessionUser(req);
+  if (!user) {
+    return res.status(401).json({ error: 'unauthorized' });
+  }
+  const ended = await store.deleteUserSessions(user.id);
+  res.clearCookie('vnuchok_session');
+  return res.json({ status: 'ok', sessionsEnded: ended });
+}));
+
 app.post('/api/auth/favorites/toggle', ah(async (req: Request, res: Response) => {
   const user = await getSessionUser(req);
   if (!user) {
@@ -1440,8 +1523,16 @@ app.post('/api/family/invite', ah(async (req: Request, res: Response) => {
     return res.status(401).json({ error: 'unauthorized', message: 'Войдите в аккаунт, чтобы создать семейное приглашение.' });
   }
   const existingPending = await store.findPendingInviteByPrimary(user.id);
-  if (existingPending) {
+  if (existingPending && Date.now() - existingPending.createdAt <= FAMILY_INVITE_TTL_MS) {
     return res.json({ status: 'ok', link: existingPending });
+  }
+  if (existingPending) {
+    // The old code has expired: it is withdrawn and a fresh one is issued below.
+    await store.updateFamilyLink(existingPending.id, (l) => {
+      if (l.status !== 'pending') return false;
+      l.status = 'revoked';
+      l.updatedAt = Date.now();
+    });
   }
 
   if (!checkRateLimit(`fam-invite:${user.id}`, 10, 60 * 60 * 1000)) {
@@ -1494,6 +1585,9 @@ app.post('/api/family/accept', ah(async (req: Request, res: Response) => {
   const result = await store.acceptFamilyInvite(rawCode, user.id, user.username, Date.now());
   if (result.status === 'not_found') {
     return res.status(404).json({ error: 'not_found', message: 'Приглашение не найдено или уже было использовано.' });
+  }
+  if (result.status === 'expired') {
+    return res.status(410).json({ error: 'expired', message: 'Срок действия приглашения истёк. Попросите родственника создать новое.' });
   }
   if (result.status === 'self_invite') {
     return res.status(400).json({ error: 'self_invite', message: 'Нельзя привязать свой собственный аккаунт к самому себе.' });
@@ -2357,8 +2451,9 @@ app.get(['/privacy', '/data-deletion'], (_req: Request, res: Response) => {
     <p>Вы можете в любой момент самостоятельно и безвозвратно удалить свой аккаунт и всю историю диалогов прямо внутри приложения:</p>
     <ol>
       <li>Откройте приложение «Внучок» и перейдите в раздел <strong>«Профиль»</strong> (кнопка в верхней панели).</li>
-      <li>Нажмите кнопку <strong>«Удалить аккаунт и стереть все данные»</strong> и подтвердите действие в окне подтверждения.</li>
-      <li>Ваша учётная запись, избранное, сохранённые диалоги, семейные связи и копия дневника здоровья удаляются с сервера. Зашифрованные резервные копии хранятся ограниченный срок и затем удаляются автоматически.</li>
+      <li>Нажмите кнопку <strong>«Удалить аккаунт и стереть все данные»</strong> и подтвердите удаление паролем (при включённой двухфакторной защите — ещё и кодом): так никто не сможет стереть ваш аккаунт с оставленного открытым телефона.</li>
+      <li>Сразу удаляются: учётная запись, избранное, сохранённые диалоги, семейные связи, видеокомнаты, копия дневника здоровья с согласием и ваши личные обращения в поддержку. Публичные предложения остаются без вашего имени и без снимка экрана (слова, которые вы сами написали в тексте, автоматически не убираются).</li>
+      <li>Остаётся: необратимый «отпечаток» номера аккаунта (по нему нельзя узнать вас; он нужен, чтобы удалённый аккаунт не вернулся из старой копии) и запись об удалении в отдельном зашифрованном журнале. Зашифрованные резервные копии хранятся ограниченное время и затем удаляются автоматически; если копию когда-либо восстановят, удаление применяется к ней заново.</li>
     </ol>
     <h2>3. Безопасность и отказ от медицинского вмешательства</h2>
     <p>Раздел «Дневник здоровья» предназначен исключительно для личного самоконтроля пользователя (запись показателей тонометра и личных заметок о приёме лекарств) и не ставит медицинских диагнозов. При ухудшении самочувствия обращайтесь к врачу или по номеру 103 / 112.</p>

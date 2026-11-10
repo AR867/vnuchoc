@@ -45,6 +45,8 @@ interface AuthContextValue {
   /** Re-creates, under the same free name, an account this device remembers but the server lost. */
   restoreAccount: (username: string, password: string) => Promise<{ success: boolean; error?: string }>;
   logout: () => Promise<void>;
+  changePassword: (currentPassword: string, newPassword: string, code?: string) => Promise<{ ok: boolean; error?: string; message?: string; otherSessionsEnded?: number }>;
+  logoutAll: () => Promise<{ ok: boolean }>;
   toggleFavorite: (instructionId: string) => Promise<void>;
   isFavorite: (instructionId: string) => boolean;
   favorites: string[];
@@ -213,6 +215,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setUser(null);
   };
 
+  const changePassword = async (currentPassword: string, newPassword: string, code?: string) => api.changePassword(user?.username, currentPassword, newPassword, code);
+
+  const logoutAll = async () => {
+    const ok = await api.logoutAll();
+    if (ok) setUser(null);
+    return { ok };
+  };
+
   const toggleFavorite = async (instructionId: string) => {
     if (user) {
       const updated = await api.toggleFavorite(instructionId);
@@ -272,6 +282,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         register,
         restoreAccount,
         logout,
+        changePassword,
+        logoutAll,
         toggleFavorite,
         isFavorite,
         favorites,

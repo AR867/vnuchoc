@@ -83,7 +83,7 @@ jobs:
           npm install -g playwright@1
           playwright install --with-deps chromium
       - name: Browser tests
-        run: node --experimental-strip-types --test tests/e2e/*.test.ts
+        run: npm run test:e2e   # one file at a time: browser tests are timing-sensitive on a loaded machine
 
   dependencies:
     name: Dependency audit (production dependencies)

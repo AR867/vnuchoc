@@ -95,3 +95,11 @@ test('удаление аккаунта: без входа — 401, чужой �
   assert.equal((await del(b.token, { password: 'reauth-pass-4' })).status, 403);
   assert.ok(await stillThere(a.user.id) && (await stillThere(b.user.id)));
 });
+
+test('2FA: новый секрет, выданный сервером при настройке, — 160 бит (32 символа base32)', async () => {
+  const u = await register(s, testName('Тест Секрет'), 'reauth-pass-6');
+  const setup = await api(s, 'POST', '/api/auth/2fa/setup', undefined, u.token);
+  assert.equal(setup.status, 200);
+  assert.equal(String(setup.body.secret).length, 32, 'секрет 160 бит');
+  assert.match(String(setup.body.secret), /^[A-Z2-7]{32}$/);
+});

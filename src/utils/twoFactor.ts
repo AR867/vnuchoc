@@ -2,7 +2,7 @@ import crypto from 'crypto';
 
 const BASE32_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
 
-export function generateBase32Secret(byteLength = 10): string {
+export function generateBase32Secret(byteLength = 20): string {
   const bytes = crypto.randomBytes(byteLength);
   let bits = 0;
   let value = 0;

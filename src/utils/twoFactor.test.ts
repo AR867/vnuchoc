@@ -53,3 +53,12 @@ test('buildOtpAuthUri creates standard otpauth://totp URI', () => {
   assert.ok(uri.includes('secret=JBSWY3DPEHPK3PXP'));
   assert.ok(uri.includes('digits=6'));
 });
+
+test('новый секрет 2FA по умолчанию — 160 бит (рекомендация RFC 4226), а не 80', () => {
+  const secret = generateBase32Secret();
+  assert.equal(secret.length, 32);
+  assert.equal(decodeBase32(secret).length, 20);
+  assert.notEqual(generateBase32Secret(), generateBase32Secret());
+  // Old 80-bit secrets keep working.
+  assert.equal(generateTotpCode(generateBase32Secret(10)).length, 6);
+});

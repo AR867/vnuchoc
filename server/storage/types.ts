@@ -221,9 +221,13 @@ export type CreateSuggestionResult =
   | { status: 'ok' }
   | { status: 'quota_exceeded'; scope: 'total' | 'user' | 'anonymous' };
 
+/** How long a family invitation can be accepted (audit SEC-09). A forgotten code stops working by itself. */
+export const FAMILY_INVITE_TTL_MS = 7 * 24 * 3600 * 1000;
+
 export type AcceptInviteResult =
   | { status: 'ok'; link: StoredFamilyLink }
   | { status: 'not_found' }
+  | { status: 'expired' }
   | { status: 'self_invite' };
 
 /**
@@ -259,6 +263,8 @@ export interface Store {
   createSession(token: string, record: SessionRecord): Promise<void>;
   getSession(token: string): Promise<SessionRecord | null>;
   deleteSession(token: string): Promise<void>;
+  /** Ends every session and pending 2FA step of the account, except the one with `keepToken` (if given). Returns how many sessions ended. */
+  deleteUserSessions(userId: string, keepToken?: string): Promise<number>;
   countActiveSessions(now: number): Promise<number>;
   createChallenge(token: string, record: ChallengeRecord): Promise<void>;
   getChallenge(token: string): Promise<ChallengeRecord | null>;

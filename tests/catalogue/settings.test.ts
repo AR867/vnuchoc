@@ -48,3 +48,17 @@ test('вход: экран показывает понятное сообщен�
   assert.match(branch, /rate_limited/);
   assert.match(branch, /15 минут/);
 });
+
+test('политика конфиденциальности (страница и экран) говорит правду об удалении: подтверждение паролем, что удаляется, что остаётся', () => {
+  const page = fs.readFileSync(path.join(ROOT, 'server.ts'), 'utf-8');
+  const screen = fs.readFileSync(path.join(ROOT, 'src/components/views/PrivacyView.tsx'), 'utf-8');
+  for (const [name, text] of [['страница /privacy', page], ['экран «Конфиденциальность»', screen]] as const) {
+    assert.match(text, /подтвердите удаление паролем/, `${name}: подтверждение паролем`);
+    assert.match(text, /двухфакторн/, `${name}: 2FA`);
+    assert.match(text, /личные обращения в поддержку/, `${name}: обращения`);
+    assert.match(text, /необратимый «отпечаток»/, `${name}: что остаётся`);
+    assert.match(text, /резервные копии/, `${name}: резервные копии`);
+    assert.match(text, /применяется к ней заново|применяется заново/, `${name}: восстановление применяет удаление`);
+    assert.ok(!/удаляются с сервера мгновенно/.test(text), `${name}: нет обещания «мгновенно», которое неверно для копий`);
+  }
+});
