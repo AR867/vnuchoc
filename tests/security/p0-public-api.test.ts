@@ -113,6 +113,11 @@ test('семейные данные недоступны постороннем�
   const helperPerm = await api(server, 'PATCH', `/api/family/links/${linkId}/permissions`, { allowSendTips: true }, helper.token);
   assert.equal(helperPerm.status, 403);
 
+  // A new link allows the helper nothing (release 1.1, B-07): the helper cannot share until the primary person says so.
+  const refused = await api(server, 'POST', `/api/family/links/${linkId}/share`, { type: 'tip', title: 'Совет по Госуслугам' }, helper.token);
+  assert.equal(refused.status, 403);
+  assert.equal((await api(server, 'PATCH', `/api/family/links/${linkId}/permissions`, { allowSendTips: true }, primary.token)).status, 200);
+
   // Helper shares a tip; helper cannot accept it on the primary user's behalf.
   const share = await api(server, 'POST', `/api/family/links/${linkId}/share`, { type: 'tip', title: 'Совет по Госуслугам' }, helper.token);
   assert.equal(share.status, 200);

@@ -144,7 +144,7 @@ export const UniversalSearchModal: React.FC<UniversalSearchModalProps> = ({
           <div className="flex items-center justify-between gap-3 mb-3">
             <div className="inline-flex items-center gap-2 px-3 py-1 rounded-xl bg-blue-600/10 dark:bg-blue-500/20 text-blue-700 dark:text-blue-300 text-xs font-extrabold uppercase tracking-wider">
               <Sparkles className="w-3.5 h-3.5" />
-              Единый умный поиск • Внучок 6.0
+              Единый умный поиск
             </div>
             <button
               type="button"

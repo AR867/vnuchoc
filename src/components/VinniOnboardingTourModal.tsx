@@ -110,7 +110,7 @@ export const VinniOnboardingTourModal: React.FC<VinniOnboardingTourModalProps> =
                   : 'Каталог 100 живых эмоций Винни'}
               </h2>
               <p className="text-xs sm:text-sm text-sky-100">
-                Декабрьское обновление 2026 • Персональная забота и поддержка
+                Персональная забота и поддержка
               </p>
             </div>
           </div>

@@ -63,7 +63,7 @@ test('VINNI 100 EMOTIONS: контроллер эмоций корректно �
 
 import { VIDEO_CATEGORIES, VIDEO_LIBRARY_ITEMS, getVideoLessonsByCategory } from '../data/videoLibraryData.ts';
 
-test('VIDEO LIBRARY 2.0: содержит все 6 официальных категорий и 42 обучающих видеоурока с проверенными источниками', () => {
+test('Уроки с Винни: 6 категорий и 42 учебных урока со ссылками на сайты организаций', () => {
   assert.equal(VIDEO_CATEGORIES.length, 6);
   assert.equal(VIDEO_LIBRARY_ITEMS.length, 42);
 

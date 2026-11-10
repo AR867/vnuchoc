@@ -82,11 +82,9 @@ test('Семейный круг: валидация кодов приглаше�
   const activeLink = {
     status: 'active' as const,
     permissions: {
-      allowSettingsHelp: true,
       allowShareInstructions: true,
     },
   };
-  assert.equal(canHelperPerformAction(activeLink, 'settings'), true);
   assert.equal(canHelperPerformAction(activeLink, 'share_instruction'), true);
   // Private chats and account access are strictly forbidden even when all permissions are enabled
   assert.equal(canHelperPerformAction(activeLink, 'read_private_chats'), false);

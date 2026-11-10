@@ -89,7 +89,7 @@ export const NewsView: React.FC<NewsViewProps> = ({ onAskVinni }) => {
           <div>
             <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-sky-400/20 border border-sky-300/35 text-sky-100 text-xs font-extrabold mb-2">
               <Sparkles className="w-3.5 h-3.5 text-sky-300" />
-              <span>Официальные информационные агентства</span>
+              <span>Ленты информационных агентств</span>
             </div>
             <h1 className="text-3xl sm:text-4xl font-black text-white tracking-tight">
               Проверенные новости
@@ -364,7 +364,7 @@ export const NewsView: React.FC<NewsViewProps> = ({ onAskVinni }) => {
                         </button>
                       ) : (
                         <span className="text-xs font-bold text-slate-400">
-                          Официальный источник
+                          Источник: лента СМИ
                         </span>
                       )}
                       <a

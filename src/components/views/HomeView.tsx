@@ -25,6 +25,7 @@ import {
 import { ViewType, Instruction, ReminderItem, NewsItem } from '../../types';
 import { VinniMascot } from '../VinniMascot';
 import { api } from '../../services/api';
+import { APP_RELEASE_LABEL } from '../../config/release';
 import {
   getVinniVisitGreeting,
   VinniAnimationState,
@@ -291,10 +292,10 @@ export const HomeView: React.FC<HomeViewProps> = ({
             <span className="text-2xl sm:text-3xl flex-shrink-0">🎄</span>
             <div>
               <div className="text-xs font-extrabold uppercase tracking-wider text-sky-300 flex items-center gap-1.5">
-                <span>❄️ Декабрьское обновление 2026 • Внучок 8.0 Next Gen</span>
+                <span>❄️ {APP_RELEASE_LABEL}</span>
               </div>
               <p className="text-sm sm:text-base font-bold text-sky-50 leading-snug">
-                С наступающим Новым годом! В библиотеке 128 пошаговых инструкций по 134 сервисам, умная защита от мошенников и живой цифровой компаньон Винни.
+                В библиотеке — пошаговые инструкции по российским сервисам, подсказки по защите от мошенников и цифровой помощник Винни.
               </p>
             </div>
           </div>
@@ -957,10 +958,10 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 </span>
               </div>
               <div className="font-black text-xl text-slate-900 dark:text-white group-hover:text-sky-600 dark:group-hover:text-sky-400 transition-colors">
-                Проверенные новости
+                Свежие новости
               </div>
               <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 mt-1.5 leading-relaxed">
-                Редакционная сводка главных событий дня из официальных российских информационных агентств без слухов и пугающих заголовков.
+                Заголовки из лент российских информационных агентств, как они опубликованы без слухов и пугающих заголовков.
               </p>
             </div>
             <div className="mt-5 pt-3 border-t border-slate-100 dark:border-sky-900/50 flex items-center justify-between text-xs font-extrabold text-sky-600 dark:text-sky-400">
@@ -1022,7 +1023,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 Моя цифровая аптечка
               </div>
               <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 mt-1.5 leading-relaxed">
-                Официальные номера экстренных служб 112/102/103, горячие линии банков, Социального фонда и поликлиник с вызовом в 1 клик.
+                Номера экстренных служб 112/102/103, горячие линии банков, Социального фонда и поликлиник с вызовом в 1 клик.
               </p>
             </div>
             <div className="mt-5 pt-3 border-t border-slate-100 dark:border-sky-900/50 flex items-center justify-between text-xs font-extrabold text-red-600 dark:text-red-400">

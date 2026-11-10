@@ -22,7 +22,7 @@ export interface VideoLessonItem {
   categoryId: VideoCategoryId;
   categoryLabel: string;
   officialSourceName: string;
-  officialStatus: 'official_portal_guide' | 'verified_educational_walkthrough';
+  officialStatus: 'educational_walkthrough';
   officialStatusLabel: string;
   officialPortalUrl: string;
   publishedDate: string;
@@ -198,7 +198,7 @@ const RAW_VIDEO_SEEDS: RawVideoTopicSeed[] = [
     id: 'vid-gos-doctor',
     categoryId: 'gosuslugi',
     title: 'Запись на приём к врачу через Госуслуги',
-    description: 'Пошаговый видеоурок по выбору поликлиники, врача-специалиста и удобного времени приёма по полису ОМС.',
+    description: 'Пошаговый урок по выбору поликлиники, врача-специалиста и удобного времени приёма по полису ОМС.',
     officialSourceName: 'Официальный портал Госуслуг РФ — раздел «Здоровье»',
     officialPortalUrl: 'https://www.gosuslugi.ru/10700',
     relatedInstructionId: 'gosuslugi-doctor',
@@ -918,10 +918,10 @@ export const VIDEO_LIBRARY_ITEMS: VideoLessonItem[] = RAW_VIDEO_SEEDS.map((seed)
     categoryId: seed.categoryId,
     categoryLabel: catMeta.label,
     officialSourceName: seed.officialSourceName,
-    officialStatus: 'official_portal_guide',
-    officialStatusLabel: 'Проверенный официальный источник РФ',
+    officialStatus: 'educational_walkthrough',
+    officialStatusLabel: 'Учебная памятка «Внучка» (не официальный материал)',
     officialPortalUrl: seed.officialPortalUrl,
-    publishedDate: 'Декабрь 2026',
+    publishedDate: '08.11.2026',
     durationLabel: seed.durationLabel,
     durationSeconds: seed.durationSeconds,
     summaryPoints: seed.summaryPoints,

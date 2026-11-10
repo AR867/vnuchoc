@@ -50,7 +50,7 @@ const CATEGORY_OPTIONS: Array<{
   },
   {
     id: 'instruction',
-    label: 'Предложить новую инструкцию или видеоурок',
+    label: 'Предложить новую инструкцию или урок',
     icon: '📘',
     placeholderTitle: 'Например: Как оформить путёвку в санаторий через Госуслуги',
   },
@@ -270,7 +270,7 @@ export const FeedbackCenterView: React.FC<FeedbackCenterViewProps> = ({ onNaviga
       <div className="p-6 sm:p-8 rounded-3xl bg-gradient-to-r from-indigo-600 via-sky-600 to-teal-600 text-white shadow-xl space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="inline-flex items-center gap-1.5 text-xs font-black uppercase tracking-wider bg-black/20 px-3 py-1 rounded-full">
-            <Sparkles className="w-3.5 h-3.5" /> Внучок 10.0 • Обратная связь и Мои обращения
+            <Sparkles className="w-3.5 h-3.5" /> Обратная связь и Мои обращения
           </div>
           {onNavigate && (
             <button

@@ -141,7 +141,7 @@ export const SmartPersonalDashboard: React.FC<SmartPersonalDashboardProps> = ({
         <div>
           <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-xl bg-sky-500/10 text-sky-700 dark:text-sky-300 text-xs font-extrabold uppercase tracking-wider mb-1.5">
             <Sparkles className="w-3.5 h-3.5" />
-            Умный персональный центр • Внучок 6.0
+            Умный персональный центр
           </div>
           <h2 className="text-xl sm:text-2xl font-black text-slate-900 dark:text-white leading-tight">
             {user ? `Добро пожаловать, ${user.username}! 💙` : 'Ваша персональная панель помощника'}

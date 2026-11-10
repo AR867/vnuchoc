@@ -247,7 +247,7 @@ export const ScamProtectionView: React.FC<ScamProtectionViewProps> = ({
           </div>
           <div className="space-y-1.5">
             <div className="flex items-center gap-2 text-xs font-black uppercase tracking-wider bg-sky-500/20 text-sky-200 border border-sky-400/30 w-fit px-3 py-1 rounded-full">
-              <ShieldAlert className="w-4 h-4 text-amber-300" /> Центр цифровой безопасности «Моя безопасность» • Внучок 6.0
+              <ShieldAlert className="w-4 h-4 text-amber-300" /> Центр цифровой безопасности «Моя безопасность»
             </div>
             <h1 className="text-2xl sm:text-4xl font-black tracking-tight leading-tight">
               Антимошенник: проверка сообщений, ссылок и защита аккаунтов

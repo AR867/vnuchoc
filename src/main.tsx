@@ -1,6 +1,7 @@
 import { createRoot } from 'react-dom/client';
 import App from './App.tsx';
 import './index.css';
+import { purgeLegacySeeds } from './utils/legacySeeds.ts';
 
 // Proactively unregister any stale Workbox service workers & caches that could serve outdated asset hashes
 if (typeof window !== 'undefined') {
@@ -32,6 +33,12 @@ if (typeof window !== 'undefined') {
 
 const rootElement = document.getElementById('root');
 if (rootElement) {
+  // Remove reminders / notifications that older versions invented (only untouched copies; see utils/legacySeeds.ts).
+  try {
+    purgeLegacySeeds(window.localStorage);
+  } catch {
+    /* storage blocked */
+  }
   createRoot(rootElement).render(<App />);
 }
 

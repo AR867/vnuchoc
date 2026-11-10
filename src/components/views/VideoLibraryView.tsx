@@ -312,7 +312,7 @@ export const VideoLibraryView: React.FC<VideoLibraryViewProps> = ({
     setGuideLoading(true);
     setVinniEmotionCode(76); // #76 Реакция на вопрос
 
-    const contextualPrompt = `Пользователь смотрит обучающий видеоурок «${activeVideo.title}» (${activeVideo.categoryLabel}, источник: ${activeVideo.officialSourceName}). Краткое содержание урока: ${activeVideo.summaryPoints.join(' ')}. Вопрос пользователя: "${q}". Ответь очень доброжелательно, терпеливо и простыми словами для пенсионера.`;
+    const contextualPrompt = `Пользователь смотрит обучающий урок «${activeVideo.title}» (${activeVideo.categoryLabel}, источник: ${activeVideo.officialSourceName}). Краткое содержание урока: ${activeVideo.summaryPoints.join(' ')}. Вопрос пользователя: "${q}". Ответь очень доброжелательно, терпеливо и простыми словами для пенсионера.`;
     const res = await api.sendChat(contextualPrompt, []);
     setGuideLoading(false);
     setCustomQuestion('');
@@ -352,14 +352,14 @@ export const VideoLibraryView: React.FC<VideoLibraryViewProps> = ({
       {/* Header Banner */}
       <div className="p-6 sm:p-8 rounded-3xl bg-gradient-to-br from-[#06132E] via-[#0B224E] to-[#0D3B7A] text-white border border-sky-400/30 shadow-xl space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-bold text-sky-200">
-          <span>ВНУЧОК • ДЕКАБРЬСКОЕ ОБНОВЛЕНИЕ 2026 • INSTRUCTIONS 2.0</span>
-          <span>42 официальных урока • 6 категорий</span>
+          <span>ВНУЧОК • УРОКИ С ВИННИ</span>
+          <span>{VIDEO_LIBRARY_ITEMS.length} учебных уроков • {VIDEO_CATEGORIES.length} категорий</span>
         </div>
         <h1 className="text-3xl sm:text-4xl font-black tracking-tight leading-tight">
-          Видеоуроки и инструкции с Винни
+          Пошаговые уроки с Винни
         </h1>
         <p className="text-sm sm:text-base text-sky-100/95 max-w-3xl leading-relaxed">
-          Наглядная видеотека по официальным материалам Госуслуг, Социального фонда России (СФР), МФЦ «Мои Документы», мессенджера MAX, Роскачества и Банка России. Смотрите по шагам в удобном темпе, включайте субтитры и разбирайтесь вместе с Винни!
+          Пошаговые уроки (слайды с подписями, это не видеозаписи) по мотивам материалов Госуслуг, Социального фонда России (СФР), МФЦ «Мои Документы», мессенджера MAX, Роскачества и Банка России. Это учебные памятки «Внучка», а не официальные материалы этих организаций. Смотрите по шагам в удобном темпе и разбирайтесь вместе с Винни!
         </p>
       </div>
 
@@ -554,7 +554,7 @@ export const VideoLibraryView: React.FC<VideoLibraryViewProps> = ({
               <div>
                 <div className="font-bold text-white">{activeVideo.officialSourceName}</div>
                 <div className="text-sky-300/80 mt-0.5">
-                  Официальные государственные порталы РФ защищены от встраивания в сторонние окна — вы можете открыть первоисточник напрямую.
+                  Уроки подготовлены «Внучком» и не заменяют правила организации: откройте её сайт, чтобы сверить шаги с первоисточником.
                 </div>
               </div>
               <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -564,7 +564,7 @@ export const VideoLibraryView: React.FC<VideoLibraryViewProps> = ({
                   rel="noopener noreferrer"
                   className="py-2.5 px-4 rounded-xl bg-white/15 hover:bg-white/25 border border-white/25 text-white font-extrabold flex items-center gap-1.5 whitespace-nowrap"
                 >
-                  <span>Официальный сайт</span>
+                  <span>Сайт организации</span>
                   <ExternalLink className="w-3.5 h-3.5" />
                 </a>
                 <button
@@ -599,7 +599,7 @@ export const VideoLibraryView: React.FC<VideoLibraryViewProps> = ({
                     Разберёмся вместе с Винни · Эмоция #{currentVinniEmotion.code} ({currentVinniEmotion.nameRu})
                   </div>
                   <h3 className="text-lg sm:text-xl font-black text-slate-900 dark:text-white leading-snug">
-                    Помощник по видеоуроку 💙
+                    Помощник по уроку 💙
                   </h3>
                   <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">
                     Нажмите на любую кнопку ниже — я спокойно объясню материал простыми словами без спешки.
@@ -663,7 +663,7 @@ export const VideoLibraryView: React.FC<VideoLibraryViewProps> = ({
                   type="text"
                   value={customQuestion}
                   onChange={(e) => setCustomQuestion(e.target.value)}
-                  placeholder="Задайте свой вопрос по этому видеоуроку..."
+                  placeholder="Задайте свой вопрос по этому уроку..."
                   className="flex-1 px-3.5 py-2.5 rounded-xl bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-sm text-slate-900 dark:text-white"
                 />
                 <button
@@ -717,7 +717,7 @@ export const VideoLibraryView: React.FC<VideoLibraryViewProps> = ({
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Поиск видеоурока (например: пенсия, запись к врачу, Wi-Fi, MAX, СМС)..."
+              placeholder="Поиск урока (например: пенсия, запись к врачу, Wi-Fi, MAX, СМС)..."
               className="w-full pl-11 pr-4 py-3 rounded-2xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm sm:text-base font-medium text-slate-900 dark:text-white"
             />
           </div>

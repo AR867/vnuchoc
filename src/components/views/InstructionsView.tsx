@@ -738,7 +738,7 @@ export const InstructionsView: React.FC<InstructionsViewProps> = ({
 
           {/* Footer Metadata */}
           <div className="flex flex-wrap items-center justify-between gap-3 text-xs text-slate-500 dark:text-slate-400 pt-4 border-t border-slate-100 dark:border-slate-800">
-            <span>📅 Дата последней проверки материала: {selectedInstruction.verifiedDate}</span>
+            <span>📅 Материал подготовлен: {selectedInstruction.verifiedDate}. Перед важными действиями сверьтесь с сайтом организации.</span>
             {selectedInstruction.sourceUrl && (
               <a
                 href={selectedInstruction.sourceUrl}
@@ -746,7 +746,7 @@ export const InstructionsView: React.FC<InstructionsViewProps> = ({
                 rel="noopener noreferrer"
                 className="inline-flex items-center gap-1.5 text-sky-600 dark:text-sky-400 hover:underline font-bold"
               >
-                Официальный сайт ({selectedInstruction.sourceLabel || 'ссылка'}){' '}
+                Сайт организации ({selectedInstruction.sourceLabel || 'ссылка'}){' '}
                 <ExternalLink className="w-3.5 h-3.5" />
               </a>
             )}
@@ -761,7 +761,7 @@ export const InstructionsView: React.FC<InstructionsViewProps> = ({
   // -------------------------------------------------------------
   return (
     <div className="space-y-6 animate-in fade-in pb-16">
-      {/* Next Gen Knowledge Library Hero Header */}
+      {/* Knowledge Library Hero Header */}
       <div className="relative overflow-hidden flex flex-col lg:flex-row lg:items-center justify-between gap-5 p-6 sm:p-8 rounded-3xl bg-gradient-to-br from-[#06132E] via-[#0A214C] to-[#0284C7] text-white border border-sky-400/40 shadow-xl">
         <div
           aria-hidden="true"
@@ -1095,7 +1095,7 @@ export const InstructionsView: React.FC<InstructionsViewProps> = ({
                   : 'bg-[#F0F7FF] dark:bg-[#10254F] border border-sky-300 dark:border-sky-700 text-sky-900 dark:text-sky-200 hover:bg-sky-100'
               }`}
             >
-              <span>🎄 Новинки обновления (Декабрь 2026)</span>
+              <span>🎄 Новинки</span>
             </button>
           </div>
 
@@ -1113,7 +1113,7 @@ export const InstructionsView: React.FC<InstructionsViewProps> = ({
               className="px-3 py-1.5 rounded-xl bg-white dark:bg-[#0B1936] border border-sky-200 dark:border-sky-800 text-xs sm:text-sm font-bold text-slate-800 dark:text-slate-200 focus:outline-none focus:border-sky-500"
             >
               <option value="default">По умолчанию (сначала актуальные)</option>
-              <option value="newest">🎄 Сначала новинки декабря 2026</option>
+              <option value="newest">🎄 Сначала новинки</option>
               <option value="alphabetical">По алфавиту (А–Я)</option>
             </select>
           </div>

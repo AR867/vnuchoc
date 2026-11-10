@@ -51,56 +51,10 @@ interface HeaderProps {
   onStartVoiceVinni?: () => void;
 }
 
-const DEFAULT_REMINDERS: ReminderItem[] = [
-  {
-    id: 'r1',
-    title: 'Позвонить дочери и узнать как дела',
-    dateOrDay: 'Сегодня',
-    time: '14:00',
-    repeat: 'once',
-    completed: false,
-    createdAt: 1730000000000,
-  },
-  {
-    id: 'r2',
-    title: 'Передать показания счётчиков воды и света',
-    dateOrDay: '20 число месяца',
-    time: '10:00',
-    repeat: 'monthly',
-    completed: false,
-    createdAt: 1730000000000,
-  },
-  {
-    id: 'r3',
-    title: 'Оплатить квитанцию ЖКХ без комиссии',
-    dateOrDay: '10 число месяца',
-    time: '11:00',
-    repeat: 'monthly',
-    completed: false,
-    createdAt: 1730000000000,
-  },
-];
-
-const DEFAULT_NOTIFICATIONS: UserNotificationItem[] = [
-  {
-    id: 'notif-welcome-8',
-    type: 'academy',
-    title: 'Добро пожаловать в Декабрьское обновление 2026 💙',
-    message: '42 обучающих видеоурока с Винни, каталог 100 живых эмоций, режим «Мне удобно» и семейные видеовстречи.',
-    createdAt: 1730000000000,
-    read: false,
-    targetView: 'videos',
-  },
-  {
-    id: 'notif-security-tip',
-    type: 'security',
-    title: 'Памятка безопасности',
-    message: 'Никогда не называйте коды из СМС по телефону — проверяйте сомнительные сообщения в разделе «Безопасность».',
-    createdAt: 1730000000000,
-    read: false,
-    targetView: 'scam',
-  },
-];
+// Nothing is invented for the person: the lists start EMPTY and show only what really exists (their own saved items).
+// Earlier versions seeded made-up reminders and notifications (a fake «5» on the bell); see utils/legacySeeds.ts.
+const DEFAULT_REMINDERS: ReminderItem[] = [];
+const DEFAULT_NOTIFICATIONS: UserNotificationItem[] = [];
 
 export const Header: React.FC<HeaderProps> = ({
   currentView,
@@ -132,7 +86,7 @@ export const Header: React.FC<HeaderProps> = ({
       const saved = localStorage.getItem('vnuchok_reminders_v1');
       if (saved) {
         const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed) && parsed.length > 0) {
+        if (Array.isArray(parsed)) {
           setReminders(parsed);
         }
       }
@@ -230,7 +184,7 @@ export const Header: React.FC<HeaderProps> = ({
   const quickDesktopNav: Array<{ view: ViewType; label: string }> = [
     { view: 'home', label: 'Главная' },
     { view: 'chat', label: 'Помощник' },
-    { view: 'videos', label: 'Видеоуроки' },
+    { view: 'videos', label: 'Уроки с Винни' },
     { view: 'instructions', label: 'Инструкции' },
     { view: 'scenarios', label: 'Академия' },
     { view: 'scam', label: 'Безопасность' },
@@ -240,8 +194,8 @@ export const Header: React.FC<HeaderProps> = ({
   const navItems: Array<{ view: ViewType; label: string; icon: React.ReactNode }> = [
     { view: 'home', label: 'Главная страница', icon: <VinniFaceIcon size={20} /> },
     { view: 'chat', label: 'ИИ-помощник Винни (голос, чтение и экран)', icon: <MessageSquare className="w-5 h-5 text-sky-500" /> },
-    { view: 'videos', label: 'Обучающие видеоуроки с Винни (42 урока)', icon: <Video className="w-5 h-5 text-indigo-600" /> },
-    { view: 'instructions', label: 'Каталог инструкций (128 гидов)', icon: <BookOpen className="w-5 h-5 text-sky-600" /> },
+    { view: 'videos', label: 'Уроки с Винни', icon: <Video className="w-5 h-5 text-indigo-600" /> },
+    { view: 'instructions', label: 'Каталог инструкций', icon: <BookOpen className="w-5 h-5 text-sky-600" /> },
     { view: 'scenarios', label: 'Академия цифровой грамотности (10 курсов)', icon: <GraduationCap className="w-5 h-5 text-sky-500" /> },
     { view: 'scam', label: 'Центр цифровой безопасности 2.0', icon: <ShieldAlert className="w-5 h-5 text-amber-500" /> },
     { view: 'family', label: 'Семейный круг и Видеовстречи', icon: <Users className="w-5 h-5 text-sky-500" /> },
@@ -296,7 +250,7 @@ export const Header: React.FC<HeaderProps> = ({
                   <span>Внучок</span>
                   <span className="hidden sm:inline text-sky-500">💙</span>
                   {settings.holidayTheme !== false && (
-                    <span title="Новогоднее обновление • Внучок 8.0" className="hidden 2xl:inline text-sm">
+                    <span title="Праздничное оформление" className="hidden 2xl:inline text-sm">
                       🎄
                     </span>
                   )}

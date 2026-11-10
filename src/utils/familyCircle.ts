@@ -1,7 +1,6 @@
 export type FamilyRole = 'primary' | 'helper' | 'coordinator';
 
 export interface FamilyPermissions {
-  allowSettingsHelp: boolean;
   allowShareInstructions: boolean;
   allowSharedReminders?: boolean;
   allowSendTips?: boolean;
@@ -83,7 +82,6 @@ export function buildFamilyInviteLink(baseOrigin: string, inviteCode: string): s
 export function canHelperPerformAction(
   link: Pick<FamilyLinkRecord, 'status' | 'permissions'>,
   action:
-    | 'settings'
     | 'share_instruction'
     | 'share_reminder'
     | 'send_tip'
@@ -94,9 +92,6 @@ export function canHelperPerformAction(
   if (action === 'read_private_chats' || action === 'access_account') {
     // Strictly forbidden by design
     return false;
-  }
-  if (action === 'settings') {
-    return Boolean(link.permissions.allowSettingsHelp);
   }
   if (action === 'share_instruction') {
     return Boolean(link.permissions.allowShareInstructions);

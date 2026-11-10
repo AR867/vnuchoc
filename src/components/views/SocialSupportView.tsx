@@ -167,7 +167,7 @@ export const SocialSupportView: React.FC<SocialSupportViewProps> = ({ onAskVinni
             Пенсии, льготы и «Помощь рядом»
           </h1>
           <p className="text-sm sm:text-base text-slate-600 dark:text-slate-400 mt-1">
-            Проверенные официальные порталы Социального фонда России (СФР), центров «Мои Документы» (МФЦ) и социальной поддержки по вашему региону.
+            Порталы Социального фонда России (СФР), центров «Мои Документы» (МФЦ) и социальной поддержки по вашему региону.
           </p>
         </div>
       </div>
@@ -218,7 +218,7 @@ export const SocialSupportView: React.FC<SocialSupportViewProps> = ({ onAskVinni
                 {activeRegion.portalName}
               </h3>
               <p className="text-xs text-slate-500 mt-1">
-                Дата проверки ссылки: {activeRegion.verifiedDate}
+                Сведения подготовлены: {activeRegion.verifiedDate}
               </p>
             </div>
             <a
@@ -299,7 +299,7 @@ export const SocialSupportView: React.FC<SocialSupportViewProps> = ({ onAskVinni
                   <span className="px-2.5 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300">
                     {item.authority}
                   </span>
-                  <span>Проверено: {item.verifiedDate}</span>
+                  <span>Подготовлено: {item.verifiedDate}</span>
                 </div>
                 <h3 className="text-lg font-extrabold text-slate-900 dark:text-slate-100">
                   {item.title}

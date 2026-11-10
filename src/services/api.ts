@@ -591,7 +591,6 @@ export const api = {
   async updateFamilyPermissions(
     linkId: string,
     permissions: {
-      allowAccessibilitySettings?: boolean;
       allowShareInstructions?: boolean;
       allowSharedReminders?: boolean;
       allowSendTips?: boolean;

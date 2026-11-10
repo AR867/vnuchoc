@@ -35,6 +35,7 @@ import { api } from './services/api';
 import { isOnboardingTourCompleted } from './utils/vnuchok10';
 import type { VinniAccessoryId } from './utils/ecosystem6';
 import { ArrowLeft, Home, MessageSquare, BookOpen, RefreshCw, Eye } from 'lucide-react';
+import { APP_RELEASE_LABEL } from './config/release';
 
 const VALID_VIEWS: ViewType[] = [
   'home',
@@ -596,7 +597,7 @@ function AppContent() {
             Винни
           </button>
           <button onClick={() => navigateTo('videos')} className="hover:text-sky-500">
-            Видеоуроки (42)
+            Уроки с Винни
           </button>
           <button onClick={() => navigateTo('instructions')} className="hover:text-sky-500">
             Инструкции
@@ -632,7 +633,7 @@ function AppContent() {
 
         <div className="text-xs text-slate-400 max-w-lg mx-auto space-y-1">
           <p>
-            Внучок — всегда рядом 💙 • Цифровая экосистема 10.0 (Декабрьское обновление 2026: Senior Care & Vinni 100 Emotions).
+            Внучок — всегда рядом 💙 • {APP_RELEASE_LABEL}
           </p>
           <p>
             Официальный канал в мессенджере MAX:{' '}

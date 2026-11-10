@@ -251,7 +251,7 @@ export const SCAM_TOPICS: ScamTopic[] = [
     ],
     whereToReport: ['Горячая линия вашего банка (900 / 1000)', 'Полиция: 102'],
     evidenceToSave: ['Скриншот сообщения с файлом .apk и номер отправителя'],
-    verifiedDate: 'Декабрь 2026',
+    verifiedDate: '08.11.2026',
     icon: '📲',
   },
   {
@@ -281,7 +281,7 @@ export const SCAM_TOPICS: ScamTopic[] = [
     ],
     whereToReport: ['Горячая линия Госуслуг: 8 (800) 100-70-10', 'Ближайший центр МФЦ', 'Полиция: 102'],
     evidenceToSave: ['Текст полученного СМС и номер звонившего'],
-    verifiedDate: 'Декабрь 2026',
+    verifiedDate: '08.11.2026',
     icon: '🔢',
   },
   {
@@ -311,7 +311,7 @@ export const SCAM_TOPICS: ScamTopic[] = [
     ],
     whereToReport: ['Служба поддержки вашего банка', 'Роскомнадзор (форма жалобы на фишинговый сайт)'],
     evidenceToSave: ['Ссылка на сайт, скриншот страницы товара и чек перевода'],
-    verifiedDate: 'Декабрь 2026',
+    verifiedDate: '08.11.2026',
     icon: '🛒',
   },
   {
@@ -340,7 +340,7 @@ export const SCAM_TOPICS: ScamTopic[] = [
     ],
     whereToReport: ['Служба поддержки Авито внутри приложения', 'Горячая линия вашего банка'],
     evidenceToSave: ['Скриншот переписки и присланная ссылка'],
-    verifiedDate: 'Декабрь 2026',
+    verifiedDate: '08.11.2026',
     icon: '📦',
   },
   {
@@ -370,7 +370,7 @@ export const SCAM_TOPICS: ScamTopic[] = [
     ],
     whereToReport: ['Кнопка «Это спам» в почте или мессенджере'],
     evidenceToSave: ['Скриншот сообщения со ссылкой'],
-    verifiedDate: 'Декабрь 2026',
+    verifiedDate: '08.11.2026',
     icon: '🔗',
   },
 ];

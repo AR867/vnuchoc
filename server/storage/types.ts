@@ -88,7 +88,8 @@ export interface StoredFamilyLink {
   helperRole?: 'helper' | 'coordinator';
   status: 'pending' | 'active' | 'revoked';
   permissions: {
-    allowAccessibilitySettings: boolean;
+    /** Legacy: stored by earlier versions, never used. New links do not set it. */
+    allowAccessibilitySettings?: boolean;
     allowShareInstructions: boolean;
     allowSharedReminders?: boolean;
     allowSendTips?: boolean;

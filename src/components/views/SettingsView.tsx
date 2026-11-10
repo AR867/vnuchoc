@@ -277,7 +277,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onReturnHome }) => {
           <div className="space-y-1">
             <div className="flex items-center gap-2 font-black text-lg sm:text-xl text-slate-900 dark:text-white">
               <span className="text-2xl flex-shrink-0">🎄</span>
-              <span>Новогоднее оформление (Декабрь 2026)</span>
+              <span>Праздничное (новогоднее) оформление</span>
             </div>
             <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
               Праздничный колпачок Винни и зимнее поздравление на главном экране. Можно отключить в любой момент.

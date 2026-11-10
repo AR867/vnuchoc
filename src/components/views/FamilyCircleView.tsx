@@ -8,7 +8,6 @@ import {
   UserPlus,
   BookOpen,
   Trash2,
-  Settings2,
   Lock,
   Sparkles,
   ArrowRight,
@@ -53,7 +52,7 @@ export const FamilyCircleView: React.FC<FamilyCircleViewProps> = ({
   onNavigate,
 }) => {
   const { user } = useAuth();
-  const { playClickSound, settings, updateSettings } = useSettings();
+  const { playClickSound } = useSettings();
 
   const [selectedRole, setSelectedRole] = useState<FamilyRole>('primary');
   const [links, setLinks] = useState<FamilyLinkRecord[]>([]);
@@ -226,10 +225,9 @@ export const FamilyCircleView: React.FC<FamilyCircleViewProps> = ({
         helperRole: 'helper',
         status: 'pending',
         permissions: {
-          allowSettingsHelp: true,
-          allowShareInstructions: true,
-          allowSharedReminders: true,
-          allowSendTips: true,
+          allowShareInstructions: false,
+          allowSharedReminders: false,
+          allowSendTips: false,
         },
         sharedItems: [],
         createdAt: Date.now(),
@@ -303,10 +301,9 @@ export const FamilyCircleView: React.FC<FamilyCircleViewProps> = ({
           relationLabel: 'Родственник',
           status: 'active',
           permissions: {
-            allowSettingsHelp: true,
-            allowShareInstructions: true,
-            allowSharedReminders: true,
-            allowSendTips: true,
+            allowShareInstructions: false,
+            allowSharedReminders: false,
+            allowSendTips: false,
           },
           sharedItems: [],
           createdAt: Date.now(),
@@ -325,7 +322,7 @@ export const FamilyCircleView: React.FC<FamilyCircleViewProps> = ({
 
   const handleTogglePermission = async (
     link: FamilyLinkRecord,
-    field: 'allowSettingsHelp' | 'allowShareInstructions' | 'allowSharedReminders' | 'allowSendTips'
+    field: 'allowShareInstructions' | 'allowSharedReminders' | 'allowSendTips'
   ) => {
     playClickSound();
     const currentVal = link.permissions[field] ?? true;
@@ -579,7 +576,7 @@ export const FamilyCircleView: React.FC<FamilyCircleViewProps> = ({
           </div>
           <div>
             <div className="inline-flex items-center gap-1.5 text-xs font-black uppercase tracking-wider bg-sky-400/20 border border-sky-300/30 px-3 py-1 rounded-full mb-1.5">
-              <Sparkles className="w-3.5 h-3.5 text-sky-300" /> Внучок 6.0 • Семейная экосистема и режим помощи
+              <Sparkles className="w-3.5 h-3.5 text-sky-300" /> Семейный круг • режим помощи
             </div>
             <h1 className="text-3xl sm:text-4xl font-black tracking-tight leading-tight">
               Семейный круг «Внучок»
@@ -748,7 +745,7 @@ export const FamilyCircleView: React.FC<FamilyCircleViewProps> = ({
             </div>
             <div>
               <span className="text-xs font-black uppercase tracking-wider text-indigo-300">
-                Внучок 10.0 • Живое общение с близкими
+                Живое общение с близкими
               </span>
               <h2 className="text-xl sm:text-2xl font-black text-white">
                 Семейные видеовстречи в один клик
@@ -941,23 +938,6 @@ export const FamilyCircleView: React.FC<FamilyCircleViewProps> = ({
                       <label className="p-3.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 flex items-start gap-3 cursor-pointer">
                         <input
                           type="checkbox"
-                          checked={link.permissions.allowSettingsHelp}
-                          onChange={() => handleTogglePermission(link, 'allowSettingsHelp')}
-                          className="mt-1 w-5 h-5 accent-sky-600 rounded"
-                        />
-                        <div>
-                          <div className="font-extrabold text-sm text-slate-900 dark:text-slate-100">
-                            Помогать с настройками доступности
-                          </div>
-                          <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">
-                            Рекомендовать размер шрифта, контраст и простой интерфейс.
-                          </p>
-                        </div>
-                      </label>
-
-                      <label className="p-3.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 flex items-start gap-3 cursor-pointer">
-                        <input
-                          type="checkbox"
                           checked={link.permissions.allowShareInstructions}
                           onChange={() => handleTogglePermission(link, 'allowShareInstructions')}
                           className="mt-1 w-5 h-5 accent-sky-600 rounded"
@@ -1007,44 +987,6 @@ export const FamilyCircleView: React.FC<FamilyCircleViewProps> = ({
                       </label>
                     </div>
                   </div>
-
-                  {/* Helper Quick Accessibility Assist */}
-                  {link.permissions.allowSettingsHelp && (
-                    <div className="p-3.5 rounded-xl bg-sky-50/70 dark:bg-sky-950/30 border border-sky-200 dark:border-sky-900/50 flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex items-center gap-2 text-xs sm:text-sm font-extrabold text-sky-950 dark:text-sky-200">
-                        <Settings2 className="w-4 h-4 text-sky-600" />
-                        <span>Быстрая семейная настройка комфортного чтения:</span>
-                      </div>
-                      <div className="flex flex-wrap gap-2">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            playClickSound();
-                            updateSettings({ fontSize: 'xl' });
-                            setStatusMsg({
-                              type: 'ok',
-                              text: 'Включён крупный шрифт для удобного чтения.',
-                            });
-                          }}
-                          className="px-3 py-1.5 rounded-lg bg-white dark:bg-slate-800 border border-sky-300 text-xs font-black text-sky-900 dark:text-sky-200 cursor-pointer"
-                        >
-                          А+ Сделать шрифт крупным
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            playClickSound();
-                            updateSettings({ simplifiedMode: !settings.simplifiedMode });
-                          }}
-                          className="px-3 py-1.5 rounded-lg bg-lime-400 text-slate-950 text-xs font-black cursor-pointer"
-                        >
-                          {settings.simplifiedMode
-                            ? 'Стандартный интерфейс'
-                            : 'Включить простой интерфейс'}
-                        </button>
-                      </div>
-                    </div>
-                  )}
 
                   {/* SECTION 13: РЕЖИМ ПОМОЩИ РОДСТВЕННИКОВ (5 Action Modes) */}
                   <div className="p-4 sm:p-5 rounded-2xl bg-white dark:bg-slate-900 border-2 border-sky-200 dark:border-slate-700 space-y-4">

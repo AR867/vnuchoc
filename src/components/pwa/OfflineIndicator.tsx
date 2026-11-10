@@ -23,10 +23,10 @@ export const OfflineIndicator: React.FC = () => {
         </div>
         <div className="flex-1 min-w-0">
           <p className="font-extrabold text-sm sm:text-base leading-snug">
-            Нет связи с интернетом • Офлайн-режим Внучок 10.0
+            Нет связи с интернетом • Офлайн-режим
           </p>
           <p className="text-xs sm:text-sm text-amber-100 mt-1 leading-relaxed">
-            Инструкции ({savedCount} шт.), памятки, видеоуроки и экстренные телефоны работают из памяти устройства. ИИ-помощник Винни и свежие новости обновятся сразу при появлении сети.
+            Инструкции ({savedCount} шт.), памятки, уроки и экстренные телефоны работают из памяти устройства. ИИ-помощник Винни и свежие новости обновятся сразу при появлении сети.
           </p>
           <div className="mt-2 flex flex-wrap items-center gap-3 text-xs font-semibold text-amber-200">
             <span className="inline-flex items-center gap-1.5">

@@ -59,7 +59,7 @@ export const VinniMiniWorldModal: React.FC<VinniMiniWorldModalProps> = ({
             <div>
               <div className="inline-flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-wider text-cyan-300">
                 <Sparkles className="w-3.5 h-3.5" />
-                Интерактивное пространство • Внучок 6.0
+                Интерактивное пространство
               </div>
               <h2 className="text-lg sm:text-2xl font-extrabold text-white">
                 Мини-мир Винни: Футуристическая голубая комната

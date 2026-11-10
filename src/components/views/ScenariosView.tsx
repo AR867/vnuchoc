@@ -334,7 +334,7 @@ export const ScenariosView: React.FC<ScenariosViewProps> = ({
 
   return (
     <div className="space-y-6 animate-in fade-in pb-14">
-      {/* Next Gen Educational Platform Hero Header */}
+      {/* Educational Platform Hero Header */}
       <div className="relative overflow-hidden p-6 sm:p-8 rounded-3xl bg-gradient-to-br from-[#06132E] via-[#0A214C] to-[#0284C7] text-white border border-sky-400/40 shadow-xl flex flex-col sm:flex-row sm:items-center justify-between gap-4 print:border-none">
         <div
           aria-hidden="true"
@@ -347,7 +347,7 @@ export const ScenariosView: React.FC<ScenariosViewProps> = ({
           <div>
             <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-sky-400/20 border border-sky-300/35 text-sky-100 text-xs font-extrabold mb-2">
               <Sparkles className="w-3.5 h-3.5 text-sky-300" />
-              <span>Образовательная платформа «Внучок 6.0»</span>
+              <span>Образовательная платформа «Внучок»</span>
             </div>
             <h1 className="text-2xl sm:text-4xl font-black text-white tracking-tight">
               Академия цифровой грамотности

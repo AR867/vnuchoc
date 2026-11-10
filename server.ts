@@ -55,6 +55,7 @@ import { startDeletionJournal, StartupRefused, type JournalRuntime } from './ser
 import { deleteAccount, revokeHealthConsent } from './server/deletion/lifecycle.ts';
 import { JournalUnavailableError } from './server/deletion/journal.ts';
 import { buildAssetLinks, buildAasa } from './server/androidLinks.ts';
+import { NEW_LINK_RIGHTS, SHARE_TYPES, shareDenied, type ShareType } from './server/familyPermissions.ts';
 import { detectEmergency, emergencyReply, guardAnswer, HEALTH_POLICY_PROMPT, GENERAL_HONESTY_PROMPT } from './server/assistantSafety.ts';
 import { looksLikeHealthQuestion } from './src/utils/healthSafety.ts';
 import { CACHE_TTL_MS, makeFetchText, newsSourcesFromEnv, refreshNews, toApiResponse, type NewsCache } from './server/news.ts';
@@ -1397,10 +1398,8 @@ app.post('/api/family/invite', ah(async (req: Request, res: Response) => {
     primaryUserId: user.id,
     primaryUsername: user.username,
     status: 'pending',
-    permissions: {
-      allowAccessibilitySettings: true,
-      allowShareInstructions: true,
-    },
+    // Nothing is allowed until the primary person turns each right on (audit B-07).
+    permissions: { ...NEW_LINK_RIGHTS },
     sharedInstructions: [],
     createdAt: now,
     updatedAt: now,
@@ -1461,17 +1460,10 @@ app.patch('/api/family/links/:id/permissions', ah(async (req: Request, res: Resp
     });
   }
 
-  const {
-    allowAccessibilitySettings,
-    allowShareInstructions,
-    allowSharedReminders,
-    allowSendTips,
-    helperRole,
-  } = req.body || {};
+  const { allowShareInstructions, allowSharedReminders, allowSendTips, helperRole } = req.body || {};
   const link = await store.updateFamilyLink(linkId, (l) => {
     // Re-checked under the lock (the link might have been revoked meanwhile).
     if (l.status === 'revoked' || l.primaryUserId !== user.id) return false;
-    if (typeof allowAccessibilitySettings === 'boolean') l.permissions.allowAccessibilitySettings = allowAccessibilitySettings;
     if (typeof allowShareInstructions === 'boolean') l.permissions.allowShareInstructions = allowShareInstructions;
     if (typeof allowSharedReminders === 'boolean') l.permissions.allowSharedReminders = allowSharedReminders;
     if (typeof allowSendTips === 'boolean') l.permissions.allowSendTips = allowSendTips;
@@ -1505,23 +1497,10 @@ app.post('/api/family/links/:id/share', ah(async (req: Request, res: Response) =
     reminderTime,
   } = req.body || {};
 
-  const cleanType = ['instruction', 'tip', 'link', 'lesson', 'reminder'].includes(type)
-    ? type
-    : 'instruction';
+  const cleanType: ShareType = SHARE_TYPES.includes(type) ? type : 'instruction';
 
-  const permissionError = (l: StoredFamilyLink): string | null => {
-    if (l.helperUserId !== user.id) return null;
-    if (cleanType === 'instruction' && !l.permissions.allowShareInstructions) {
-      return 'Основной пользователь отключил разрешение на отправку инструкций.';
-    }
-    if (cleanType === 'reminder' && l.permissions.allowSharedReminders === false) {
-      return 'Основной пользователь отключил разрешение на семейные напоминания.';
-    }
-    if ((cleanType === 'tip' || cleanType === 'link' || cleanType === 'lesson') && l.permissions.allowSendTips === false) {
-      return 'Основной пользователь отключил разрешение на отправку подсказок и ссылок.';
-    }
-    return null;
-  };
+  // Enforced here, not only in the interface (server/familyPermissions.ts); the primary person is never restricted.
+  const permissionError = (l: StoredFamilyLink): string | null => (l.helperUserId !== user.id ? null : shareDenied(l.permissions, cleanType));
   const denied = permissionError(existing);
   if (denied) {
     return res.status(403).json({ error: 'permission_denied', message: denied });

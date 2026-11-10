@@ -48,7 +48,7 @@ export const PhonesView: React.FC = () => {
           </div>
           <div>
             <span className="inline-block px-2.5 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 text-xs font-black uppercase tracking-wider mb-1">
-              Проверенные официальные контакты
+              Контакты и адреса служб
             </span>
             <h1 className="text-3xl sm:text-4xl font-black text-slate-900 dark:text-slate-100 tracking-tight">
               Моя цифровая аптечка и телефоны
@@ -98,10 +98,10 @@ export const PhonesView: React.FC = () => {
       <section className="space-y-4 pt-2">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <h2 className="text-xl sm:text-2xl font-black text-slate-900 dark:text-slate-100">
-            Официальный справочник «Цифровой аптечки»
+            Справочник «Цифровой аптечки»
           </h2>
           <span className="text-xs sm:text-sm font-extrabold text-emerald-700 dark:text-emerald-400">
-            ✓ Только проверенные официальные адреса и горячие линии
+            Номера и адреса могли измениться: перед важным звонком сверьте их на сайте службы
           </span>
         </div>
 

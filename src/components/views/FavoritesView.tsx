@@ -32,32 +32,8 @@ interface FavoritesViewProps {
 
 const REMINDERS_STORAGE_KEY = 'vnuchok_reminders_v1';
 
-const DEFAULT_REMINDERS: ReminderItem[] = [
-  {
-    id: 'rem-meters',
-    title: 'Передать показания счётчиков воды и света',
-    dateOrDay: 'С 15 по 25 число каждого месяца',
-    time: '11:00',
-    repeat: 'monthly',
-    priority: 'high',
-    sharedWithFamily: false,
-    instructionId: 'gos-jkh-meters',
-    completed: false,
-    createdAt: 1760000000000,
-  },
-  {
-    id: 'rem-bills',
-    title: 'Оплатить коммунальные услуги без комиссии',
-    dateOrDay: 'До 10 числа каждого месяца',
-    time: '12:00',
-    repeat: 'monthly',
-    priority: 'high',
-    sharedWithFamily: false,
-    instructionId: 'gos-jkh-pay',
-    completed: false,
-    createdAt: 1760000001000,
-  },
-];
+// No invented reminders: the list starts empty; the person adds their own (or taps a template below).
+const DEFAULT_REMINDERS: ReminderItem[] = [];
 
 const QUICK_REMINDER_TEMPLATES = [
   {
