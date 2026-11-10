@@ -15,9 +15,11 @@ function hostOf(url: string): string {
   }
 }
 
-function Link({ href, label }: { href: string; label?: string }) {
+function Link({ href, label, plain }: { href: string; label?: string; plain?: boolean }) {
   const host = hostOf(href);
   if (!host) return <>{label ?? href}</>;
+  // While an answer is still streaming the server has not checked its links yet: they are shown, but cannot be clicked.
+  if (plain) return <span className="font-bold break-words">{label && label !== href ? `${label} (${host})` : host}</span>;
   return (
     <a href={href} target="_blank" rel="noopener noreferrer nofollow" className="font-bold text-sky-800 underline decoration-2 underline-offset-2 break-words dark:text-sky-300">
       {label && label !== href ? `${label} (${host})` : host + (new URL(href).pathname.length > 1 ? new URL(href).pathname.slice(0, 30) : '')}
@@ -25,7 +27,7 @@ function Link({ href, label }: { href: string; label?: string }) {
   );
 }
 
-function inline(text: string, keyBase: string): React.ReactNode[] {
+function inline(text: string, keyBase: string, plain?: boolean): React.ReactNode[] {
   const out: React.ReactNode[] = [];
   // [label](url) | **bold** | bare url
   const TOKEN = /\[([^\]\n]{1,120})\]\((https?:\/\/[^\s)]+)\)|\*\*([^*\n]{1,300})\*\*|(https?:\/\/[^\s<>"')\]]+)/g;
@@ -34,11 +36,11 @@ function inline(text: string, keyBase: string): React.ReactNode[] {
   let i = 0;
   while ((m = TOKEN.exec(text))) {
     if (m.index > last) out.push(text.slice(last, m.index));
-    if (m[2]) out.push(<Link key={`${keyBase}-${i++}`} href={m[2]} label={m[1]} />);
+    if (m[2]) out.push(<Link key={`${keyBase}-${i++}`} href={m[2]} label={m[1]} plain={plain} />);
     else if (m[3] !== undefined) out.push(<strong key={`${keyBase}-${i++}`}>{m[3]}</strong>);
     else if (m[4]) {
       const trimmed = m[4].replace(/[.,;:!?]+$/, '');
-      out.push(<Link key={`${keyBase}-${i++}`} href={trimmed} />);
+      out.push(<Link key={`${keyBase}-${i++}`} href={trimmed} plain={plain} />);
       if (trimmed.length < m[4].length) out.push(m[4].slice(trimmed.length));
     }
     last = m.index + m[0].length;
@@ -47,7 +49,7 @@ function inline(text: string, keyBase: string): React.ReactNode[] {
   return out;
 }
 
-export function RichText({ text, className = '' }: { text: string; className?: string }) {
+export function RichText({ text, className = '', plainLinks = false }: { text: string; className?: string; plainLinks?: boolean }) {
   const lines = text.replace(/\r/g, '').split('\n');
   const blocks: React.ReactNode[] = [];
   let para: string[] = [];
@@ -60,7 +62,7 @@ export function RichText({ text, className = '' }: { text: string; className?: s
           {para.map((l, i) => (
             <React.Fragment key={i}>
               {i > 0 && <br />}
-              {inline(l, `p${k}-${i}`)}
+              {inline(l, `p${k}-${i}`, plainLinks)}
             </React.Fragment>
           ))}
         </p>,
@@ -74,7 +76,7 @@ export function RichText({ text, className = '' }: { text: string; className?: s
       blocks.push(
         <Tag key={`l${k++}`} className={`${list.ordered ? 'list-decimal' : 'list-disc'} space-y-1.5 pl-6 leading-relaxed marker:font-bold`}>
           {list.items.map((it, i) => (
-            <li key={i}>{inline(it, `l${k}-${i}`)}</li>
+            <li key={i}>{inline(it, `l${k}-${i}`, plainLinks)}</li>
           ))}
         </Tag>,
       );
@@ -94,7 +96,7 @@ export function RichText({ text, className = '' }: { text: string; className?: s
       flushList();
       blocks.push(
         <p key={`h${k++}`} className="font-extrabold">
-          {inline(h[1], `h${k}`)}
+          {inline(h[1], `h${k}`, plainLinks)}
         </p>,
       );
     } else if (ol || ul) {

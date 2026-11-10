@@ -270,11 +270,20 @@ test('инструменты, которые что-то меняют, недо�
 });
 
 test('защита от цикла инструментов: после лимита раундов модель получает вызов без инструментов', async () => {
-  fake.onRequest((q) => (q.body.tools?.length ? { functionCalls: [{ name: 'find_phone', args: { query: 'скорая' } }] } : { text: 'Итог без инструментов.' }));
+  fake.onRequest((q) => (q.body.toolConfig ? { text: 'Итог без инструментов.' } : { functionCalls: [{ name: 'find_phone', args: { query: 'скорая' } }] }));
   const r = await chatSse(srv, { message: 'Найди телефон скорой' });
   assert.equal(finalOf(r).answer, 'Итог без инструментов.');
   assert.ok(fake.requests.length <= 6, `запросов: ${fake.requests.length}`);
-  assert.equal(fake.requests.at(-1)!.body.tools, undefined);
+  assert.equal(fake.requests.at(-1)!.body.toolConfig.functionCallingConfig.mode, 'NONE', 'на последнем раунде вызывать инструменты нельзя');
+  assert.ok(fake.requests.at(-1)!.body.tools?.length, 'но они объявлены: в истории уже есть вызовы инструментов');
+});
+
+test('модель, которая игнорирует запрет вызывать инструменты на последнем раунде, не может зациклить ответ', { timeout: 30_000 }, async () => {
+  fake.onRequest(() => ({ functionCalls: [{ name: 'find_phone', args: { query: 'скорая' } }] })); // always asks for a tool, whatever it is told
+  const r = await chatSse(srv, { message: 'Найди телефон скорой' });
+  assert.ok(r.events.some((e) => e.type === 'error' || e.type === 'final'), 'ответ завершился');
+  assert.equal(r.events.find((e) => e.type === 'final'), undefined, 'пустой ответ не выдан за ответ');
+  assert.ok(fake.requests.length <= 6, `запросов к модели: ${fake.requests.length}`);
 });
 
 test('вход: у вошедшего человека лимиты считаются на него, а не на адрес', async () => {

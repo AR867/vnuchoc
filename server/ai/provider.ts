@@ -28,6 +28,8 @@ export interface AiRequest {
   system: string;
   contents: AiMessage[];
   tools?: AiToolDeclaration[];
+  /** tools stay declared (the history may contain tool calls) but the model may not call any more */
+  toolsDisabled?: boolean;
   /** ask the provider to use ITS OWN web search (grounding). Used only by the search tool's isolated sub-call. */
   webSearch?: boolean;
   maxOutputTokens: number;

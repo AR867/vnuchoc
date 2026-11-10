@@ -1,4 +1,4 @@
-import { GoogleGenAI, ThinkingLevel } from '@google/genai';
+import { FunctionCallingConfigMode, GoogleGenAI, ThinkingLevel } from '@google/genai';
 import { AiProviderError, type AiEvent, type AiProvider, type AiRequest, type AiSource } from './provider.ts';
 import type { AiConfig } from './config.ts';
 
@@ -104,6 +104,7 @@ export class GeminiProvider implements AiProvider {
           maxOutputTokens: req.maxOutputTokens,
           ...(req.temperature !== undefined ? { temperature: req.temperature } : {}),
           ...(tools.length ? { tools } : {}),
+          ...(req.toolsDisabled && tools.length ? { toolConfig: { functionCallingConfig: { mode: FunctionCallingConfigMode.NONE } } } : {}),
           ...(level ? { thinkingConfig: { thinkingLevel: level } } : {}),
           abortSignal: ctl.signal,
         },

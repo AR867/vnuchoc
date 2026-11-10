@@ -64,7 +64,6 @@ export const ChatView: React.FC<ChatViewProps> = ({ initialPrompt, onClearInitia
   const [hiddenReminders, setHiddenReminders] = useState<Set<string>>(new Set());
   const [resumeTitle, setResumeTitle] = useState<{ id: string; title: string } | null>(null);
   const logRef = useRef<HTMLDivElement>(null);
-  const endRef = useRef<HTMLDivElement>(null);
   const stickRef = useRef(true);
   const processedPrompt = useRef('');
   const lastAutoSpoken = useRef('');
@@ -109,7 +108,10 @@ export const ChatView: React.FC<ChatViewProps> = ({ initialPrompt, onClearInitia
     return () => el.removeEventListener('scroll', onScroll);
   }, [panel]);
   useEffect(() => {
-    if (stickRef.current) endRef.current?.scrollIntoView({ block: 'end', behavior: device.reduceMotion ? 'auto' : 'smooth' });
+    // Only the conversation box is scrolled (never scrollIntoView, which would move the keyboard's starting point), and not
+    // before there is a conversation: the first Tab on the page must still reach «Перейти к содержимому».
+    const el = logRef.current;
+    if (el && stickRef.current && A.messages.length > 1) el.scrollTo({ top: el.scrollHeight, behavior: device.reduceMotion ? 'auto' : 'smooth' });
   }, [A.messages, device.reduceMotion]);
 
   // ---- entry points from the rest of the app ----
@@ -375,7 +377,6 @@ export const ChatView: React.FC<ChatViewProps> = ({ initialPrompt, onClearInitia
                 }}
               />
             ))}
-            <div ref={endRef} />
           </div>
 
           <div className="space-y-3" data-testid="assistant-notices">

@@ -232,7 +232,7 @@ export async function* runTurn(deps: OrchestratorDeps, input: TurnInput): AsyncG
       const stream = runModel(
         deps.provider,
         cfg,
-        { system, contents: convo, tools: useTools ? declarations : undefined, maxOutputTokens: maxOut, signal: input.signal },
+        { system, contents: convo, tools: declarations.length ? declarations : undefined, toolsDisabled: !useTools, maxOutputTokens: maxOut, signal: input.signal },
         info,
       );
       for await (const ev of stream) {
@@ -248,7 +248,8 @@ export async function* runTurn(deps: OrchestratorDeps, input: TurnInput): AsyncG
           outTok += ev.outputTokens;
         }
       }
-      if (calls.length === 0) {
+      // On the last round no tool may be called: whatever a misbehaving model still asks for is ignored, so the loop always ends.
+      if (calls.length === 0 || !useTools) {
         finalText = roundText;
         break;
       }

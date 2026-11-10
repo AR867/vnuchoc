@@ -126,7 +126,7 @@ export function Bubble({ m, last, h }: { m: UiMessage; last: boolean; h: BubbleH
               <ShieldAlert className="h-7 w-7" aria-hidden="true" /> Срочно: звоните прямо сейчас
             </p>
           )}
-          {waiting ? <LoadingDots label={m.statusLabel === 'Думаю…' ? 'Винни внимательно изучает вопрос и готовит понятный ответ...' : m.statusLabel || 'Винни думает…'} /> : <RichText text={m.text} />}
+          {waiting ? <LoadingDots label={m.statusLabel === 'Думаю…' ? 'Винни внимательно изучает вопрос и готовит понятный ответ...' : m.statusLabel || 'Винни думает…'} /> : <RichText text={m.text} plainLinks={m.streaming} />}
           {m.streaming && !waiting && m.statusLabel && <p className="mt-2 text-base font-bold text-sky-800 dark:text-sky-200">{m.statusLabel}</p>}
           {m.interrupted && (
             <p className="mt-3 rounded-xl bg-amber-50 p-3 text-base font-bold text-amber-950 dark:bg-amber-950/50 dark:text-amber-50">

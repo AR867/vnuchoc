@@ -71,6 +71,14 @@ const ask = async (page: any, text: string) => {
   await page.getByRole('button', { name: /Отправить вопрос Винни/ }).click();
 };
 const nav = (page: any, name: string) => page.getByRole('navigation', { name: 'Разделы помощника' }).getByRole('button', { name });
+/** wait until something becomes true (the model request may reach the test double a moment after the screen reacts) */
+async function waitFor(cond: () => boolean, ms = 8000) {
+  const t0 = Date.now();
+  while (!cond()) {
+    if (Date.now() - t0 > ms) throw new Error('waitFor: условие не выполнилось');
+    await new Promise((r) => setTimeout(r, 50));
+  }
+}
 const noHScroll = (page: any) => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1);
 
 async function signedInPage() {
@@ -113,6 +121,23 @@ test('поток: текст появляется по частям, «Оста�
     await page.getByText(/Ответ остановлен или оборвался/).first().waitFor({ timeout: 5000 });
     assert.ok((await page.getByText('Первая часть.').count()) > 0, 'написанное осталось');
     assert.equal(await page.getByRole('button', { name: 'Остановить ответ' }).count(), 0);
+    assert.deepEqual(errors, []);
+  } finally {
+    await ctx.close();
+  }
+});
+
+test('пока ответ идёт потоком, ссылки в нём не нажимаются (сервер ещё не проверил их); после проверки становятся ссылками', { ...T, skip }, async () => {
+  const { ctx, page, errors } = await newPage();
+  try {
+    fake.enqueue({ chunks: ['Смотрите https://www.gosuslugi.ru/help ', 'и всё.'], chunkDelayMs: 2500 });
+    await open(page);
+    await ask(page, 'Где справка?');
+    await page.getByText(/gosuslugi\.ru/).first().waitFor({ timeout: 8000 });
+    assert.equal(await page.getByRole('button', { name: 'Остановить ответ' }).count(), 1, 'ответ ещё идёт');
+    assert.equal(await page.locator('[data-msg-role="bot"] a[href*="gosuslugi"]').count(), 0, 'во время потока это не ссылка');
+    await page.getByText('и всё.').first().waitFor({ timeout: 10_000 });
+    await page.locator('[data-msg-role="bot"] a[href*="gosuslugi"]').first().waitFor({ timeout: 5000 });
     assert.deepEqual(errors, []);
   } finally {
     await ctx.close();
@@ -444,10 +469,12 @@ test('урок: идёт по одному шагу; шаг засчитывае
     await first.click();
     const banner = page.getByRole('region', { name: 'Урок' });
     await banner.getByText(/шаг 1 из/).waitFor({ timeout: 8000 });
+    await waitFor(() => fake.requests.length >= 1);
     assert.match(fake.requests[0].body.systemInstruction.parts[0].text, /Сейчас человек на шаге 1 из/);
     assert.equal(await page.evaluate(() => localStorage.getItem('vnuchok_lessons_local_v1')), null, 'пока «Готово» не нажато — прогресса нет');
     await banner.getByRole('button', { name: 'Готово, дальше' }).click();
     await banner.getByText(/шаг 2 из/).waitFor({ timeout: 8000 });
+    await waitFor(() => fake.requests.length >= 2);
     assert.deepEqual(Object.values(JSON.parse((await page.evaluate(() => localStorage.getItem('vnuchok_lessons_local_v1'))) as string))[0], [0]);
     assert.match(fake.requests.at(-1)!.body.systemInstruction.parts[0].text, /Сейчас человек на шаге 2 из/);
     await banner.getByRole('button', { name: 'Не получилось' }).click();
