@@ -17,6 +17,8 @@ export interface ChatResponse {
   quickPhones?: VinniQuickPhone[];
   followUpQuestions?: string[];
   source?: 'gemini' | 'knowledge_base';
+  /** set by the client when the server could not answer and the built-in knowledge base was used instead */
+  degraded?: 'server_unavailable' | 'network_error';
   error?: string;
   message?: string;
 }
@@ -169,6 +171,7 @@ export const api = {
         return {
           ...localFallback,
           answer: formatVinniAnswerByDetailMode(localFallback.answer, detailMode),
+          degraded: 'server_unavailable',
         };
       }
       return data;
@@ -177,6 +180,7 @@ export const api = {
       return {
         ...localFallback,
         answer: formatVinniAnswerByDetailMode(localFallback.answer, detailMode),
+        degraded: 'network_error',
       };
     }
   },

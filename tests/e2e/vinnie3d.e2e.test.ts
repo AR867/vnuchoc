@@ -1,0 +1,457 @@
+/**
+ * Stage 2 · 3D Vinnie and the new Home / Assistant screens, in a real browser (Playwright + Chromium).
+ * Real server, real production build of the client (built here, so the current sources are checked).
+ * WebGL runs on the software rasteriser (SwiftShader), so no GPU is needed.
+ * Skipped — with the reason printed — only when Playwright cannot be found. Synthetic accounts only.
+ */
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { createRequire } from 'node:module';
+import path from 'node:path';
+import { startServer, randomSecret, type TestServer } from '../security/harness.ts';
+
+const REPO_ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..', '..');
+const require_ = createRequire(import.meta.url);
+
+function loadPlaywright(): any | null {
+  try {
+    return require_('playwright');
+  } catch {
+    /* fall through */
+  }
+  try {
+    const root = execFileSync('npm', ['root', '-g'], { encoding: 'utf-8' }).trim();
+    return require_(path.join(root, 'playwright'));
+  } catch {
+    return null;
+  }
+}
+
+const pw = loadPlaywright();
+const skip = !pw && 'Playwright не найден (установите playwright или задайте глобальный путь): сквозные тесты 3D Винни пропущены';
+const SWIFTSHADER = ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'];
+const T = { timeout: 120_000 };
+
+let server: TestServer;
+let browser: any;
+
+before(async () => {
+  if (!pw) return;
+  execFileSync('npx', ['vite', 'build'], { cwd: REPO_ROOT, stdio: 'pipe' });
+  server = await startServer({ sessionSecret: randomSecret() });
+  browser = await pw.chromium.launch({ args: SWIFTSHADER });
+});
+after(async () => {
+  await browser?.close();
+  await server?.stop();
+});
+
+/**
+ * A page that records JavaScript errors. `Failed to load resource` lines are Chrome's own report of HTTP error
+ * statuses (e.g. 401 for «not signed in», news/weather unreachable in a sandbox) — they are not script errors
+ * and the app handles them; every other console error and every uncaught exception is collected.
+ */
+async function newPage(opts: Record<string, unknown> = {}, init?: () => void) {
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, ...opts });
+  if (init) await ctx.addInitScript(init);
+  const page = await ctx.newPage();
+  const errors: string[] = [];
+  page.on('console', (m: any) => {
+    if (m.type() === 'error' && !/Failed to load resource/i.test(m.text())) errors.push(`console: ${m.text().slice(0, 200)}`);
+  });
+  page.on('pageerror', (e: unknown) => errors.push(`pageerror: ${String(e).slice(0, 200)}`));
+  return { ctx, page, errors };
+}
+
+const hero = (page: any) => page.locator('section[aria-labelledby="home-hero-title"]');
+const vinnie = (page: any) => page.locator('[data-vinnie-render]').first();
+const attr = (page: any, name: string) => vinnie(page).getAttribute(`data-vinnie-${name}`);
+
+async function waitRender(page: any, mode: 'webgl' | 'fallback', timeout = 60_000) {
+  await page.waitForFunction((m: string) => document.querySelector('[data-vinnie-render]')?.getAttribute('data-vinnie-render') === m, mode, { timeout });
+}
+async function waitState(page: any, state: string, timeout = 6_000) {
+  await page.waitForFunction((s: string) => document.querySelector('[data-vinnie-render]')?.getAttribute('data-vinnie-state') === s, state, { timeout });
+}
+
+// ------------------------------------------------------------------------------------------------ 3D itself
+
+test('главная: настоящий 3D Винни рисуется на холсте, ошибок в консоли нет', { ...T, skip }, async () => {
+  const { ctx, page, errors } = await newPage();
+  try {
+    await page.goto(`${server.baseUrl}/`, { waitUntil: 'networkidle' });
+    await waitRender(page, 'webgl');
+    // The render tier follows the real device (≤ 4 cores or ≤ 2 GB → light rendering), whatever machine runs the test.
+    const expected = await page.evaluate(() => {
+      const n = navigator as Navigator & { deviceMemory?: number };
+      return (n.hardwareConcurrency !== undefined && n.hardwareConcurrency <= 4) || (n.deviceMemory !== undefined && n.deviceMemory <= 2) ? 'low' : 'high';
+    });
+    assert.equal(await attr(page, 'quality'), expected);
+    const box = await page.locator('canvas[aria-hidden="true"]').first().boundingBox();
+    assert.ok(box && box.width > 150 && box.height > 200, 'у холста есть размер');
+
+    // «Холст не пустой»: PNG пустого холста того же размера ≈ 1 КБ, с персонажем ≈ 40 КБ (измерено); порог — в 10 раз.
+    const blank = await (async () => {
+      const p = await ctx.newPage();
+      await p.setContent(`<div id="x" style="width:${Math.round(box!.width)}px;height:${Math.round(box!.height)}px"><canvas style="width:100%;height:100%"></canvas></div>`);
+      const n = (await p.locator('#x').screenshot({ omitBackground: true })).length;
+      await p.close();
+      return n;
+    })();
+    await page.waitForTimeout(500);
+    const drawn = (await vinnie(page).screenshot({ omitBackground: true })).length;
+    assert.ok(drawn > blank * 10, `холст пустой? PNG ${drawn} байт, пустой ${blank}`);
+    assert.deepEqual(errors, []);
+  } finally {
+    await ctx.close();
+  }
+});
+
+test('главная: Винни приветствует при первом визите, затем возвращается в покой', { ...T, skip }, async () => {
+  const { ctx, page, errors } = await newPage();
+  try {
+    await page.goto(`${server.baseUrl}/`, { waitUntil: 'networkidle' });
+    await waitRender(page, 'webgl');
+    await waitState(page, 'greeting', 4_000);
+    await waitState(page, 'idle', 6_000);
+    assert.deepEqual(errors, []);
+  } finally {
+    await ctx.close();
+  }
+});
+
+test('нажатие на Винни открывает подсказку и запускает реакцию «подсказка»; работает с клавиатуры', { ...T, skip }, async () => {
+  const { ctx, page } = await newPage();
+  try {
+    await page.goto(`${server.baseUrl}/`, { waitUntil: 'networkidle' });
+    await waitRender(page, 'webgl');
+    await waitState(page, 'idle', 8_000);
+    const btn = page.getByRole('button', { name: /Винни: нажмите, чтобы получить подсказку/ });
+    assert.equal(await page.getByText('Как со мной разговаривать').count(), 0);
+    await btn.click();
+    await page.getByText('Как со мной разговаривать').waitFor({ timeout: 3_000 });
+    await waitState(page, 'help', 3_000);
+    // keyboard: focus + Enter toggles the hint again
+    await btn.focus();
+    await page.keyboard.press('Enter');
+    await page.getByText('Как со мной разговаривать').waitFor({ state: 'detached', timeout: 3_000 });
+    const size = await btn.boundingBox();
+    assert.ok(size && size.width >= 48 && size.height >= 48, 'область нажатия не меньше 48 px');
+  } finally {
+    await ctx.close();
+  }
+});
+
+// ------------------------------------------------------------------------------------------------ fallbacks
+
+test('без WebGL показывается прежняя плоская иллюстрация, приложение работает', { ...T, skip }, async () => {
+  const { ctx, page, errors } = await newPage({}, () => {
+    const orig = HTMLCanvasElement.prototype.getContext;
+    HTMLCanvasElement.prototype.getContext = function (this: HTMLCanvasElement, type: string, ...rest: unknown[]) {
+      if (/webgl/i.test(type)) return null;
+      return (orig as any).call(this, type, ...rest);
+    } as any;
+  });
+  try {
+    await page.goto(`${server.baseUrl}/`, { waitUntil: 'networkidle' });
+    await waitRender(page, 'fallback', 15_000);
+    assert.equal(await attr(page, 'reason'), 'webgl-unavailable');
+    assert.equal(await page.locator('[data-vinnie-render] canvas').count(), 0, 'холста нет');
+    assert.ok((await vinnie(page).locator('svg').count()) > 0, 'вместо него — прежний Винни (SVG)');
+    // the big button still works
+    await hero(page).getByRole('button', { name: 'Спросить Винни' }).click();
+    await page.waitForFunction(() => location.search.includes('view=chat'), null, { timeout: 5_000 });
+    assert.deepEqual(errors, []);
+  } finally {
+    await ctx.close();
+  }
+});
+
+test('«меньше анимации» (система и настройка): Винни показывается неподвижной позой, цикла кадров нет', { ...T, skip }, async () => {
+  // 1) the operating-system preference
+  const a = await newPage({ reducedMotion: 'reduce' });
+  try {
+    await a.page.goto(`${server.baseUrl}/`, { waitUntil: 'networkidle' });
+    await waitRender(a.page, 'webgl');
+    assert.equal(await attr(a.page, 'animated'), 'no');
+    await waitState(a.page, 'idle', 8_000);
+    const s1 = await vinnie(a.page).screenshot({ omitBackground: true });
+    await a.page.waitForTimeout(1300);
+    const s2 = await vinnie(a.page).screenshot({ omitBackground: true });
+    assert.ok(s1.equals(s2), 'в режиме «меньше анимации» картинка неподвижна');
+    assert.deepEqual(a.errors, []);
+  } finally {
+    await a.ctx.close();
+  }
+  // 2) the app setting
+  const b = await newPage({}, () => {
+    localStorage.setItem('vnuchok_app_settings_v2', JSON.stringify({ reduceMotion: true }));
+  });
+  try {
+    await b.page.goto(`${server.baseUrl}/`, { waitUntil: 'networkidle' });
+    await waitRender(b.page, 'webgl');
+    assert.equal(await attr(b.page, 'animated'), 'no');
+  } finally {
+    await b.ctx.close();
+  }
+  // 3) control: with motion allowed the picture really moves (otherwise the check above would prove nothing)
+  const c = await newPage();
+  try {
+    await c.page.goto(`${server.baseUrl}/`, { waitUntil: 'networkidle' });
+    await waitRender(c.page, 'webgl');
+    await waitState(c.page, 'idle', 8_000);
+    assert.equal(await attr(c.page, 'animated'), 'yes');
+    const frames: Buffer[] = [];
+    for (let i = 0; i < 4; i++) {
+      frames.push(await vinnie(c.page).screenshot({ omitBackground: true }));
+      await c.page.waitForTimeout(700);
+    }
+    assert.ok(new Set(frames.map((f) => f.toString('base64'))).size > 1, 'контроль: в обычном режиме Винни «дышит»');
+  } finally {
+    await c.ctx.close();
+  }
+});
+
+test('потеря WebGL-контекста: запасной вариант, затем восстановление 3D', { ...T, skip }, async () => {
+  const { ctx, page, errors } = await newPage();
+  try {
+    await page.goto(`${server.baseUrl}/`, { waitUntil: 'networkidle' });
+    await waitRender(page, 'webgl');
+    await page.evaluate(() => {
+      const c = document.querySelector('[data-vinnie-render] canvas') as HTMLCanvasElement;
+      const gl = (c.getContext('webgl2') || c.getContext('webgl')) as WebGL2RenderingContext;
+      (window as any).__lose = gl.getExtension('WEBGL_lose_context');
+      (window as any).__lose.loseContext();
+    });
+    await waitRender(page, 'fallback', 10_000);
+    assert.equal(await attr(page, 'reason'), 'context-lost');
+    assert.ok((await vinnie(page).locator('svg').count()) > 0, 'пока контекст потерян — плоский Винни');
+    await page.evaluate(() => (window as any).__lose.restoreContext());
+    await waitRender(page, 'webgl', 30_000);
+    assert.deepEqual(errors, []);
+  } finally {
+    await ctx.close();
+  }
+});
+
+test('освобождение ресурсов: после многих переходов живёт не больше одного WebGL-контекста', { ...T, skip }, async () => {
+  const { ctx, page, errors } = await newPage({}, () => {
+    const orig = HTMLCanvasElement.prototype.getContext;
+    (window as any).__gls = [] as WebGLRenderingContext[];
+    HTMLCanvasElement.prototype.getContext = function (this: HTMLCanvasElement, type: string, ...rest: unknown[]) {
+      const r = (orig as any).call(this, type, ...rest);
+      if (r && /webgl/i.test(type) && !(window as any).__gls.includes(r)) (window as any).__gls.push(r);
+      return r;
+    } as any;
+  });
+  try {
+    await page.goto(`${server.baseUrl}/`, { waitUntil: 'networkidle' });
+    await waitRender(page, 'webgl');
+    const nav = page.locator('nav[aria-label="Основная навигация"]');
+    for (let i = 0; i < 5; i++) {
+      await nav.getByText('Помощник', { exact: true }).click();
+      await waitRender(page, 'webgl');
+      await nav.getByText('Главная', { exact: true }).click();
+      await waitRender(page, 'webgl');
+    }
+    await page.waitForTimeout(500);
+    const { created, live } = await page.evaluate(() => {
+      const all = (window as any).__gls as WebGLRenderingContext[];
+      return { created: all.length, live: all.filter((g) => !g.isContextLost()).length };
+    });
+    assert.ok(created >= 10, `переходы действительно пересоздавали сцену (создано контекстов: ${created})`);
+    assert.ok(live <= 1, `утечка контекстов: живых ${live} из ${created}`);
+    assert.deepEqual(errors, []);
+  } finally {
+    await ctx.close();
+  }
+});
+
+// ------------------------------------------------------------------------------------------------ assistant
+
+async function ask(page: any, text: string) {
+  await page.fill('#vinni-question-input', text);
+  await page.getByRole('button', { name: /Отправить вопрос Винни/ }).click();
+}
+
+test('помощник: состояние «думает» на время запроса, ответ приходит, ошибок нет', { ...T, skip }, async () => {
+  const { ctx, page, errors } = await newPage();
+  try {
+    await page.route('**/api/chat', async (route: any) => {
+      await new Promise((r) => setTimeout(r, 1500));
+      await route.continue();
+    });
+    await page.goto(`${server.baseUrl}/?view=chat`, { waitUntil: 'networkidle' });
+    await waitRender(page, 'webgl');
+    await ask(page, 'Как увеличить шрифт на телефоне?');
+    await waitState(page, 'thinking', 3_000);
+    await page.getByText(/Винни внимательно изучает вопрос/).first().waitFor({ timeout: 3_000 });
+    await page.waitForFunction(() => !document.body.innerText.includes('Винни внимательно изучает вопрос'), null, { timeout: 30_000 });
+    // The test server has no AI key, so it answers from the built-in knowledge base — and says so.
+    await page.getByText('Ответ из встроенной базы знаний Винни: ИИ при этом не использовался.').first().waitFor({ timeout: 5_000 });
+    assert.equal(await page.getByText('Нет связи с сервером Винни').count(), 0, 'ответ пришёл от сервера: сообщения о сбое нет');
+    assert.deepEqual(errors, []);
+  } finally {
+    await ctx.close();
+  }
+});
+
+test('помощник: сервер не ответил — Винни реагирует, понятное сообщение и «Повторить», ответ подписан как резервный', { ...T, skip }, async () => {
+  const { ctx, page, errors } = await newPage();
+  try {
+    let fail = true;
+    await page.route('**/api/chat', (route: any) =>
+      fail
+        ? route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: 'boom', message: 'внутренняя ошибка' }) })
+        : route.continue()
+    );
+    await page.goto(`${server.baseUrl}/?view=chat`, { waitUntil: 'networkidle' });
+    await waitRender(page, 'webgl');
+    await ask(page, 'Как позвонить внуку по видеосвязи?');
+    await waitState(page, 'error', 5_000);
+    const notice = page.getByRole('alert').filter({ hasText: 'Нет связи с сервером Винни' });
+    await notice.waitFor({ timeout: 5_000 });
+    assert.match(await notice.innerText(), /встроенной\s+базы знаний|встроенной базы знаний/);
+    await page.getByText('Ответ из встроенной базы знаний Винни: ИИ при этом не использовался.').first().waitFor({ timeout: 5_000 });
+
+    // «Повторить вопрос» works once the server is back, and the notice goes away
+    fail = false;
+    await notice.getByRole('button', { name: 'Повторить вопрос' }).click();
+    await page.getByRole('alert').filter({ hasText: 'Нет связи с сервером Винни' }).waitFor({ state: 'detached', timeout: 15_000 });
+    assert.deepEqual(errors, []);
+  } finally {
+    await ctx.close();
+  }
+});
+
+test('помощник: вопрос о здоровье — заметное предупреждение с 112 и 103; обычный вопрос — спокойная подсказка', { ...T, skip }, async () => {
+  const { ctx, page } = await newPage();
+  try {
+    await page.goto(`${server.baseUrl}/?view=chat`, { waitUntil: 'networkidle' });
+    const notices = page.locator('[data-testid="assistant-notices"]');
+    await notices.waitFor();
+    assert.match(await notices.innerText(), /Винни не врач/);
+    assert.doesNotMatch(await notices.innerText(), /Вопрос о здоровье/);
+
+    await page.fill('#vinni-question-input', 'У меня болит голова и давление, что делать?');
+    const text = await notices.innerText();
+    assert.match(text, /Вопрос о здоровье: Винни не врач/);
+    assert.match(text, /не ставит диагнозы и не назначает лечение/);
+    assert.match(text, /112/);
+    assert.match(text, /103/);
+    assert.equal(await notices.locator('[role="status"]').count() >= 1, true);
+
+    await page.fill('#vinni-question-input', 'Как установить WhatsApp?');
+    assert.doesNotMatch(await notices.innerText(), /Вопрос о здоровье/);
+  } finally {
+    await ctx.close();
+  }
+});
+
+// ------------------------------------------------------------------------------------------------ layout & the rest of the product
+
+const VIEWPORTS = [
+  { name: 'телефон', width: 390, height: 844, mobile: true },
+  { name: 'планшет', width: 820, height: 1180, mobile: true },
+  { name: 'десктоп', width: 1280, height: 800, mobile: false },
+];
+
+for (const vp of VIEWPORTS) {
+  test(`адаптивность (${vp.name} ${vp.width}×${vp.height}): нет горизонтальной прокрутки, Винни и главная кнопка на первом экране`, { ...T, skip }, async () => {
+    const { ctx, page, errors } = await newPage({ viewport: { width: vp.width, height: vp.height }, isMobile: vp.mobile, hasTouch: vp.mobile });
+    try {
+      await page.goto(`${server.baseUrl}/`, { waitUntil: 'networkidle' });
+      await waitRender(page, 'webgl');
+      const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+      assert.ok(overflow <= 1, `горизонтальная прокрутка: ${overflow}px`);
+      const v = await vinnie(page).boundingBox();
+      assert.ok(v && v.y >= 0 && v.y + v.height * 0.6 <= vp.height, 'Винни виден на первом экране');
+      const cta = await hero(page).getByRole('button', { name: 'Спросить Винни' }).boundingBox();
+      assert.ok(cta && cta.y + cta.height <= vp.height, 'кнопка «Спросить Винни» на первом экране');
+      assert.ok(cta!.height >= 56, `кнопка достаточно большая: ${cta!.height}px`);
+      // Vinnie must not cover any control: nothing interactive sits under his box
+      const covered = await page.evaluate(() => {
+        const el = document.querySelector('[data-vinnie-render]') as HTMLElement;
+        const r = el.getBoundingClientRect();
+        const hit = (x: number, y: number) => document.elementsFromPoint(x, y).some((n) => n !== el && !el.contains(n) && /^(A|BUTTON|INPUT|TEXTAREA|SELECT)$/.test(n.tagName) && !n.contains(el));
+        return [[0.1, 0.1], [0.9, 0.1], [0.1, 0.9], [0.9, 0.9], [0.5, 0.5]].filter(([fx, fy]) => hit(r.left + r.width * fx, r.top + r.height * fy)).length;
+      });
+      assert.equal(covered, 0, 'Винни не перекрывает кнопки');
+      assert.deepEqual(errors, []);
+    } finally {
+      await ctx.close();
+    }
+  });
+}
+
+test('существующие функции после редизайна: пути с главной, экстренные номера, режим «Мне удобно»', { ...T, skip }, async () => {
+  const { ctx, page, errors } = await newPage();
+  try {
+    await page.goto(`${server.baseUrl}/`, { waitUntil: 'networkidle' });
+    for (const [label, view] of [
+      ['Инструкции', 'instructions'],
+      ['Полезные телефоны', 'phones'],
+      ['Семья', 'family'],
+    ] as const) {
+      await page.goto(`${server.baseUrl}/`, { waitUntil: 'networkidle' });
+      await hero(page).getByRole('button', { name: label }).click();
+      await page.waitForFunction((v: string) => location.search.includes(`view=${v}`), view, { timeout: 5_000 });
+    }
+    await page.goto(`${server.baseUrl}/`, { waitUntil: 'networkidle' });
+    const comfort = page.getByRole('button', { name: /Мне удобно/ }).last();
+    assert.equal(await comfort.getAttribute('aria-pressed'), 'false');
+    await comfort.click();
+    assert.equal(await page.getByRole('button', { name: /Режим «Мне удобно»: включён/ }).getAttribute('aria-pressed'), 'true');
+    await page.getByRole('button', { name: 'Экстренные номера' }).click();
+    await page.getByText(/112/).first().waitFor({ timeout: 5_000 });
+    assert.deepEqual(errors, []);
+  } finally {
+    await ctx.close();
+  }
+});
+
+test('главная честна: нет вымышленного напоминания, показано состояние аккаунта', { ...T, skip }, async () => {
+  const { ctx, page } = await newPage();
+  try {
+    await page.goto(`${server.baseUrl}/`, { waitUntil: 'networkidle' });
+    const body = await page.locator('body').innerText();
+    assert.doesNotMatch(body, /Позвонить дочери/, 'вшитая заглушка-напоминание убрана');
+    assert.match(body, /Напоминаний пока нет/);
+    assert.match(body, /Вы пока не вошли/);
+    assert.equal(await page.getByRole('heading', { level: 1 }).count(), 1, 'один заголовок первого уровня');
+  } finally {
+    await ctx.close();
+  }
+});
+
+// ------------------------------------------------------------------------------------------------ accessibility (axe-core)
+
+function axeSource(): string {
+  return fs.readFileSync(path.join(REPO_ROOT, 'node_modules', 'axe-core', 'axe.min.js'), 'utf-8');
+}
+
+test('доступность (axe-core, WCAG 2.x A/AA): в новых блоках главной и помощника нет серьёзных нарушений', { ...T, skip }, async () => {
+  const { ctx, page } = await newPage();
+  try {
+    const run = async (url: string, include: string[]) => {
+      await page.goto(`${server.baseUrl}${url}`, { waitUntil: 'networkidle' });
+      await waitRender(page, 'webgl');
+      await page.addScriptTag({ content: axeSource() });
+      return page.evaluate(
+        async (inc: string[]) => {
+          const r = await (window as any).axe.run({ include: inc.map((s) => [s]) }, { runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'] } });
+          return r.violations.map((v: any) => ({ id: v.id, impact: v.impact, nodes: v.nodes.length }));
+        },
+        include
+      );
+    };
+    const home = await run('/', ['section[aria-labelledby="home-hero-title"]', 'section[aria-labelledby="home-tools-title"]', 'section[aria-labelledby="home-account-title"]']);
+    assert.deepEqual(home.filter((v: any) => v.impact === 'serious' || v.impact === 'critical'), [], `главная: ${JSON.stringify(home)}`);
+    const chat = await run('/?view=chat', ['[data-testid="assistant-notices"]']);
+    assert.deepEqual(chat.filter((v: any) => v.impact === 'serious' || v.impact === 'critical'), [], `помощник: ${JSON.stringify(chat)}`);
+  } finally {
+    await ctx.close();
+  }
+});

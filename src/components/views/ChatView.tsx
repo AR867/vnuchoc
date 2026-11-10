@@ -24,7 +24,7 @@ import { useSettings } from '../../context/SettingsContext';
 import { useAuth } from '../../context/AuthContext';
 import { VinniMascot, VinniFaceIcon } from '../VinniMascot';
 import { Vinnie3D } from '../../vinnie3d/Vinnie3D';
-import { Notice, LoadingDots } from '../ui';
+import { Button, Notice, LoadingDots } from '../ui';
 import { looksLikeHealthQuestion, EMERGENCY_NUMBERS_TEXT } from '../../utils/healthSafety';
 import { useRussianVoiceStatus } from '../../hooks/useRussianVoice';
 import { VinniAnimationState } from '../../utils/vinniAnimationEngine';
@@ -168,6 +168,8 @@ export const ChatView: React.FC<ChatViewProps> = ({
   const lastQuestionRef = useRef<string>('');
   const [vinnieReaction, setVinnieReaction] = useState<{ type: 'success' | 'error'; nonce: number } | null>(null);
   const answeredCountRef = useRef(0);
+  /** set when the server could not answer and the built-in knowledge base answered instead */
+  const [serviceNotice, setServiceNotice] = useState<'server_unavailable' | 'network_error' | null>(null);
   const voiceStatus = useRussianVoiceStatus();
   const lastUserText = useMemo(() => [...messages].reverse().find((m) => m.role === 'user')?.text ?? '', [messages]);
   const healthTopic = looksLikeHealthQuestion(input) || looksLikeHealthQuestion(lastUserText);
@@ -450,6 +452,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
     setInput('');
     setAttachedImage(null);
     setLoading(true);
+    setServiceNotice(null);
 
     const apiHistory = messages.slice(-8).map((m) => ({
       role: m.role === 'user' ? 'user' : 'assistant',
@@ -473,9 +476,15 @@ export const ChatView: React.FC<ChatViewProps> = ({
     setLoading(false);
 
     if (response.answer) {
-      // Joy only for the first answer of a visit; later answers stay calm so Vinnie never distracts.
-      answeredCountRef.current += 1;
-      if (answeredCountRef.current === 1) setVinnieReaction({ type: 'success', nonce: Date.now() });
+      if (response.degraded) {
+        // The server did not answer: say so (the answer below comes from the built-in knowledge base).
+        setServiceNotice(response.degraded);
+        setVinnieReaction({ type: 'error', nonce: Date.now() });
+      } else {
+        // Joy only for the first answer of a visit; later answers stay calm so Vinnie never distracts.
+        answeredCountRef.current += 1;
+        if (answeredCountRef.current === 1) setVinnieReaction({ type: 'success', nonce: Date.now() });
+      }
       const botMsg: ChatMessage = {
         id: `bot_${Date.now()}`,
         detailMode,
@@ -486,6 +495,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
         relatedInstructions: response.relatedInstructions,
         quickPhones: response.quickPhones,
         followUpQuestions: response.followUpQuestions,
+        source: response.source,
       };
       const updatedMessages = [...nextMessages, botMsg];
       setMessages(updatedMessages);
@@ -1539,6 +1549,11 @@ export const ChatView: React.FC<ChatViewProps> = ({
 
                 {isBot && (
                   <div className="flex flex-wrap items-center gap-2 mt-3 pt-2.5 border-t border-slate-100 dark:border-slate-700/80">
+                    {msg.source === 'knowledge_base' && (
+                      <p className="w-full text-sm font-semibold text-slate-700 dark:text-slate-200">
+                        Ответ из встроенной базы знаний Винни: ИИ при этом не использовался.
+                      </p>
+                    )}
                     <button
                       onClick={() => handleSpeak(msg.id, msg.text)}
                       className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-extrabold transition-colors cursor-pointer ${
@@ -1735,6 +1750,20 @@ export const ChatView: React.FC<ChatViewProps> = ({
         ) : (
           <Notice kind="info" title="Винни не врач">
             Винни помогает разобраться с телефоном и сервисами. Он не ставит диагнозы и не заменяет врача. При плохом самочувствии звоните 112 или 103.
+          </Notice>
+        )}
+        {serviceNotice && (
+          <Notice
+            kind="error"
+            title="Нет связи с сервером Винни"
+            action={
+              <Button size="md" onClick={() => handleSendMessage(lastQuestionRef.current)} disabled={loading || !lastQuestionRef.current}>
+                Повторить вопрос
+              </Button>
+            }
+          >
+            {serviceNotice === 'network_error' ? 'Не удалось связаться с сервером: проверьте интернет.' : 'Сервер Винни сейчас не отвечает.'} Ответ ниже получен из встроенной
+            базы знаний, он может быть менее точным. Попробуйте ещё раз чуть позже.
           </Notice>
         )}
         {(voiceStatus === 'unsupported' || voiceStatus === 'no-ru-voice') && (
