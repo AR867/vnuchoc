@@ -14,6 +14,7 @@ import { migrate, quoteIdent } from '../storage/migrator.ts';
 import type { BackupDestination } from './destinations.ts';
 import { detectDataDrop, planRetention, type DataDropReason } from './retention.ts';
 import { appendToDeletionLedger, readDeletionLedger } from './ledger.ts';
+import type { DeletionJournal } from '../deletion/journal.ts';
 import type { BackupObject } from './destinations.ts';
 import {
   BackupError,
@@ -273,6 +274,9 @@ export interface RestorePreparation {
   snapshot: StoreSnapshot;
   ledgerEntries: number;
   removedByLedger: Record<string, number>;
+  /** Events of the application's own deletion journal that were applied (0 when no journal is configured). */
+  journalEntries: number;
+  removedByJournal: Record<string, number>;
 }
 
 /**
@@ -321,22 +325,70 @@ export function applyDeletionLedger(
 }
 
 /**
- * Verifies a backup and prepares it for restoring: the deletion ledger kept next to the backups is applied.
- * `skipLedger` is an explicit, deliberate bypass (for example when the ledger belongs to another service).
+ * Cuts withdrawn health-diary consents — and the diaries that depended on them — out of a snapshot.
+ * A consent is cut only if it was given BEFORE the withdrawal: a consent given afterwards is a new decision of the
+ * person. A diary without any consent is cut if it was last written before the withdrawal, so old data never
+ * becomes visible again just because a new consent appears later.
+ */
+export function applyConsentRevocations(
+  snapshot: StoreSnapshot,
+  revoked: Map<string, number>
+): { snapshot: StoreSnapshot; removed: { consents: number; diaries: number } } {
+  const removed = { consents: 0, diaries: 0 };
+  if (revoked.size === 0) return { snapshot, removed };
+  const users = snapshot.users.map((u) => {
+    const at = revoked.get(sha256Hex(u.id));
+    if (at === undefined || !u.healthDiaryConsent || u.healthDiaryConsent.at > at) return u;
+    removed.consents++;
+    const { healthDiaryConsent: _gone, ...rest } = u;
+    return rest as typeof u;
+  });
+  const byId = new Map(users.map((u) => [u.id, u]));
+  // A diary survives a withdrawal only if the person consented again AFTER it and the diary was written after it.
+  const healthDiaries = snapshot.healthDiaries.filter((d) => {
+    const at = revoked.get(sha256Hex(d.userId));
+    if (at === undefined) return true;
+    const consent = byId.get(d.userId)?.healthDiaryConsent;
+    const keep = !!consent && consent.at > at && d.updatedAt > at;
+    if (!keep) removed.diaries++;
+    return keep;
+  });
+  return { snapshot: { ...snapshot, users, healthDiaries }, removed };
+}
+
+/**
+ * Verifies a backup and prepares it for restoring: the deletion ledger kept next to the backups AND the
+ * application's own deletion journal are applied. Both are read completely first; a damaged or foreign object
+ * stops the restore (never silently skipped). `skipLedger` is an explicit, deliberate bypass of BOTH
+ * (for example when the ledger belongs to another service).
  */
 export async function loadSnapshotForRestore(
   dest: BackupDestination,
   key: Buffer,
   name: string,
-  opts: { skipLedger?: boolean } = {}
+  opts: { skipLedger?: boolean; journal?: DeletionJournal | null } = {}
 ): Promise<RestorePreparation> {
   const verify = await verifyBackup(dest, name, key);
   if (opts.skipLedger) {
-    return { verify, snapshot: verify.snapshot, ledgerEntries: 0, removedByLedger: {} };
+    return { verify, snapshot: verify.snapshot, ledgerEntries: 0, removedByLedger: {}, journalEntries: 0, removedByJournal: {} };
   }
   const ledger = await readDeletionLedger(dest, key);
-  const applied = applyDeletionLedger(verify.snapshot, ledger);
-  return { verify, snapshot: applied.snapshot, ledgerEntries: ledger.size, removedByLedger: applied.removed };
+  const journalState = opts.journal ? await opts.journal.read() : null;
+  const deleted = new Map(ledger);
+  for (const [h, at] of journalState?.deleted ?? []) {
+    const prev = deleted.get(h);
+    if (prev === undefined || at < prev) deleted.set(h, at);
+  }
+  const applied = applyDeletionLedger(verify.snapshot, deleted);
+  const revoked = journalState ? applyConsentRevocations(applied.snapshot, journalState.revoked) : null;
+  return {
+    verify,
+    snapshot: revoked ? revoked.snapshot : applied.snapshot,
+    ledgerEntries: ledger.size,
+    removedByLedger: applied.removed,
+    journalEntries: journalState ? journalState.deleted.size + journalState.revoked.size : 0,
+    removedByJournal: revoked ? { ...revoked.removed } : {},
+  };
 }
 
 /** Restores into the configured store, which must be EMPTY. Then re-reads and compares. */

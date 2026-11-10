@@ -18,6 +18,7 @@
     "db:status": "node scripts/db.ts status",
     "migrate:json": "node scripts/migrate-json-to-postgres.ts",
     "backup": "node scripts/backup.ts",
+    "deletion-journal": "node scripts/deletion-journal.ts",
     "stand:synthetic": "node scripts/make-synthetic-data.ts"
   },
   "dependencies": {

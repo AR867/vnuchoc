@@ -11,9 +11,12 @@
  *   npm run backup -- restore <name> --confirm-restore-into-empty-store
  *                                           restore into the configured store (must be EMPTY)
  *
- * test-restore and restore apply the DELETION LEDGER kept next to the backups: accounts that were deleted
- * after the backup was taken are cut out (together with their data) and stay refused. The explicit flag
- * --skip-deletion-ledger bypasses this (only if the ledger belongs to a different service).
+ * test-restore and restore apply the DELETION LEDGER kept next to the backups AND the application's own deletion
+ * journal (DELETION_LEDGER_*, a separate key and location): accounts that were deleted and consents that were
+ * withdrawn after the backup was taken are cut out (together with their data) and stay refused.
+ *   - a damaged / foreign journal object STOPS the restore (it is never skipped);
+ *   - `restore` without a configured journal is refused unless --no-deletion-journal says so deliberately;
+ *   - --skip-deletion-ledger bypasses everything (only if the ledger belongs to a different service).
  *
  * Configuration: see server/backup/config.ts (BACKUP_ENCRYPTION_KEY, BACKUP_TARGET, …) and the
  * storage variables (STORAGE_BACKEND, DATABASE_URL / VNUCHOK_DATA_DIR).
@@ -27,6 +30,7 @@ import { PostgresStore } from '../server/storage/postgresStore.ts';
 import { loadBackupConfig } from '../server/backup/config.ts';
 import { createBackup, loadSnapshotForRestore, restoreBackup, testRestore, verifyBackup } from '../server/backup/runner.ts';
 import { backupTimestampOf } from '../server/backup/format.ts';
+import { loadDeletionJournal } from '../server/deletion/journal.ts';
 
 dotenv.config({ quiet: true });
 const appDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -56,12 +60,25 @@ async function main() {
       console.info(JSON.stringify(list, null, 2));
     } else if (cmd === 'verify' || cmd === 'test-restore' || cmd === 'restore') {
       if (!name) throw new Error('Укажите имя копии (см. list).');
+      const skipLedger = cmd === 'verify' || process.argv.includes('--skip-deletion-ledger');
+      const setup = skipLedger ? null : loadDeletionJournal(process.env, { protectedDirs: opened.dataDir ? [opened.dataDir] : [] });
+      if (cmd === 'restore' && !skipLedger && setup?.mode !== 'enabled' && !process.argv.includes('--no-deletion-journal')) {
+        throw new Error(
+          'Журнал удалений не настроен (DELETION_LEDGER_*). Без него восстановление может вернуть удалённые аккаунты и отозванные согласия. ' +
+            'Настройте журнал или, осознанно, добавьте --no-deletion-journal.'
+        );
+      }
       const prepared = await loadSnapshotForRestore(cfg.destination, cfg.key, name, {
-        skipLedger: cmd === 'verify' || process.argv.includes('--skip-deletion-ledger'),
+        skipLedger,
+        journal: setup?.mode === 'enabled' ? setup.journal : null,
       });
       const v = prepared.verify;
       const base = { name, createdAt: v.manifest.createdAt, source: v.manifest.source, counts: v.validation.counts, checksumFile: v.checksumFileMatches, problems: v.validation.problems };
-      const ledger = { entries: prepared.ledgerEntries, removedFromSnapshot: prepared.removedByLedger };
+      const ledger = {
+        entries: prepared.ledgerEntries,
+        removedFromSnapshot: prepared.removedByLedger,
+        journal: { entries: prepared.journalEntries, removedFromSnapshot: prepared.removedByJournal },
+      };
       if (cmd === 'verify') {
         console.info(JSON.stringify({ ...base, ok: v.validation.ok }, null, 2));
         process.exitCode = v.validation.ok ? 0 : 1;

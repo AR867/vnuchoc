@@ -237,6 +237,13 @@ export interface Store {
   /** Deletes the account and everything that belongs to it, and records a tombstone, atomically. */
   deleteUserCascade(id: string, tombstoneHash: string): Promise<void>;
   isTombstoned(idHash: string): Promise<boolean>;
+  /** Ids of the EXISTING accounts whose sha256(id) is in the set (used to finish interrupted deletions). */
+  findUserIdsByIdHashes(idHashes: ReadonlySet<string>): Promise<string[]>;
+  /**
+   * Finishes interrupted deletions for accounts that are already gone: removes what is still left of them
+   * (conversations, family links, rooms, diary, sessions) and makes sure the tombstone exists. Idempotent.
+   */
+  purgeDeletedLeftovers(deleted: ReadonlyMap<string, number>): Promise<{ leftovers: number; tombstonesAdded: number }>;
   userStats(): Promise<{ total: number; recovered: number }>;
 
   // Sessions and pending 2FA challenges

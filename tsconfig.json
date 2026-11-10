@@ -1,6 +1,7 @@
 {
   "compilerOptions": {
     "target": "ES2022",
+    "erasableSyntaxOnly": true,
     "experimentalDecorators": true,
     "useDefineForClassFields": false,
     "module": "ESNext",

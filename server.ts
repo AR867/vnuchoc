@@ -51,6 +51,9 @@ import type {
   StoredFeedback,
 } from './server/storage/types.ts';
 import { startBackupScheduler, type BackupRunStatus } from './server/backup/scheduler.ts';
+import { startDeletionJournal, StartupRefused, type JournalRuntime } from './server/deletion/startup.ts';
+import { deleteAccount, revokeHealthConsent } from './server/deletion/lifecycle.ts';
+import { JournalUnavailableError } from './server/deletion/journal.ts';
 import { CACHE_TTL_MS, makeFetchText, newsSourcesFromEnv, refreshNews, toApiResponse, type NewsCache } from './server/news.ts';
 import { HEALTH_DIARY_CONSENT_VERSION } from './src/utils/healthDiary.ts';
 import { isDemoRecordId } from './src/utils/healthDiaryStorage.ts';
@@ -66,6 +69,8 @@ let store: Store;
 let storageDescription = 'не инициализировано';
 // Result of the last automatic backup run (shown in the admin dashboard).
 let lastBackupStatus: BackupRunStatus = { ok: false, at: null };
+// Write-ahead deletion journal (audit H3): null only where it is deliberately off (development, explicit override).
+let deletionRuntime: JournalRuntime | null = null;
 
 // ----------------- Secrets (no defaults: missing or weak secrets disable the dependent feature) -----------------
 const sessionSecretCheck = evaluateSecret(process.env.SESSION_SECRET, SESSION_SECRET_MIN_LENGTH);
@@ -1287,9 +1292,27 @@ app.delete('/api/auth/account', ah(async (req: Request, res: Response) => {
   if (!user) {
     return res.status(401).json({ error: 'unauthorized' });
   }
-  // One atomic operation: account, sessions, conversations, family links, video rooms and the
-  // health diary are removed, and a tombstone prevents restoring the id with a recovery token.
-  await store.deleteUserCascade(user.id, sha256Hex(user.id));
+  // Write-ahead (audit H3, D-08): the deletion is written to the journal FIRST and read back. If that fails,
+  // nothing is deleted. Then one atomic database operation removes the account, sessions, conversations, family
+  // links, video rooms and the health diary, and a tombstone prevents restoring the id with a recovery token.
+  try {
+    await deleteAccount(store, deletionRuntime?.journal ?? null, user.id);
+  } catch (err: any) {
+    if (err instanceof JournalUnavailableError) {
+      console.error(`[deletion] журнал недоступен — удаление аккаунта отклонено, ничего не удалено (${(err.cause as any)?.code || 'error'})`);
+      return res.status(503).json({
+        error: 'deletion_journal_unavailable',
+        message: 'Сейчас не удаётся надёжно удалить аккаунт. Ничего не удалено — попробуйте позже.',
+      });
+    }
+    // The journal already knows about the deletion: it is finished automatically, and can be repeated safely.
+    console.error(`[deletion] удаление аккаунта прервано, будет завершено автоматически (${err?.code || 'error'})`);
+    void deletionRuntime?.reconcileNow();
+    return res.status(500).json({
+      error: 'deletion_incomplete',
+      message: 'Удаление начато, но не завершено. Оно будет завершено автоматически; можно повторить запрос.',
+    });
+  }
   res.clearCookie('vnuchok_session');
   return res.json({ status: 'deleted' });
 }));
@@ -1969,6 +1992,7 @@ app.get('/api/admin/status', ah(async (req: Request, res: Response) => {
         : 'Недоступна — проверьте подключение к хранилищу',
       storageBackend: store.kind,
       backupVerified: lastBackupStatus.ok,
+      deletionJournal: deletionRuntime ? deletionRuntime.status() : { mode: 'not_started', lastReconcile: null },
       lastBackupAt: lastBackupStatus.at,
       totalApiRequests: platformTelemetry.totalApiRequests,
       apiErrorsCount: platformTelemetry.apiErrorsCount,
@@ -2165,8 +2189,24 @@ app.delete('/api/health-diary', ah(async (req: Request, res: Response) => {
   if (!user) {
     return res.status(401).json({ error: 'unauthorized' });
   }
-  const revoked = await store.revokeHealthDiaryConsent(user.id);
-  if (!revoked) {
+  let revoked: 'revoked' | 'not_found';
+  try {
+    // Write-ahead (audit H3): the withdrawal is journaled first, so an older backup can never bring the consent
+    // or the diary back. If the journal is down, nothing changes and the person is told so.
+    revoked = await revokeHealthConsent(store, deletionRuntime?.journal ?? null, user.id);
+  } catch (err: any) {
+    if (err instanceof JournalUnavailableError) {
+      console.error(`[deletion] журнал недоступен — отзыв согласия отклонён, дневник не тронут (${(err.cause as any)?.code || 'error'})`);
+      return res.status(503).json({
+        error: 'deletion_journal_unavailable',
+        message: 'Сейчас не удаётся надёжно отозвать согласие. Ничего не изменено — попробуйте позже.',
+      });
+    }
+    console.error(`[deletion] отзыв согласия прерван, будет завершён автоматически (${err?.code || 'error'})`);
+    void deletionRuntime?.reconcileNow();
+    return res.status(500).json({ error: 'consent_revoke_incomplete', message: 'Отзыв начат, но не завершён. Он будет завершён автоматически; можно повторить запрос.' });
+  }
+  if (revoked === 'not_found') {
     return res.status(404).json({ error: 'user_not_found' });
   }
   return res.json({ status: 'deleted', consent: false });
@@ -2304,6 +2344,7 @@ self.addEventListener('activate', (event) => {
 
 async function startServer() {
   const isProd = process.env.NODE_ENV === 'production';
+  let storageProtectedDirs: string[] = [];
 
   // ---- Storage: refuse to start rather than run on a wrong or empty store ----
   try {
@@ -2313,8 +2354,17 @@ async function startServer() {
     for (const w of opened.warnings) console.warn(`[storage] ${w}`);
     console.info(`[storage] Хранилище: ${storageDescription}`);
     if (opened.dataDir) createSafeDataBackup(opened.dataDir);
+    storageProtectedDirs = opened.dataDir ? [opened.dataDir] : [];
   } catch (err: any) {
     console.error(`[storage] ${err?.message || err}`);
+    process.exit(1);
+  }
+
+  // ---- Deletion journal (audit H3): production refuses to start without it ----
+  try {
+    deletionRuntime = await startDeletionJournal({ env: process.env, isProd, store, protectedDirs: storageProtectedDirs });
+  } catch (err: any) {
+    console.error(`[deletion] ${err instanceof StartupRefused ? err.message : err?.message || err}`);
     process.exit(1);
   }
 

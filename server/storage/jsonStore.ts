@@ -207,6 +207,52 @@ export class JsonStore implements Store {
     return this.tombstones().some((t) => t.idHash === idHash);
   }
 
+  async findUserIdsByIdHashes(idHashes: ReadonlySet<string>) {
+    return Object.keys(this.users()).filter((id) => idHashes.has(sha256Hex(id)));
+  }
+
+  async purgeDeletedLeftovers(deleted: ReadonlyMap<string, number>) {
+    const users = this.users();
+    // Only ids of accounts that no longer exist: a living account is deleted through deleteUserCascade.
+    const gone = (id: unknown) => typeof id === 'string' && !Object.prototype.hasOwnProperty.call(users, id) && deleted.has(sha256Hex(id));
+    let leftovers = 0;
+    const filter = <T,>(name: string, list: T[], drop: (x: T) => boolean) => {
+      const kept = list.filter((x) => !drop(x));
+      if (kept.length !== list.length) {
+        leftovers += list.length - kept.length;
+        this.write(name, kept);
+      }
+    };
+    filter('video_rooms.json', this.rooms(), (r) => gone(r.hostUserId));
+    filter('conversations.json', this.conversations(), (c) => gone(c.userId));
+    filter('family.json', this.family(), (l) => gone(l.primaryUserId) || gone(l.helperUserId));
+    const diaries = this.diaries();
+    let diaryChanged = false;
+    for (const id of Object.keys(diaries)) {
+      if (gone(id)) {
+        delete diaries[id];
+        diaryChanged = true;
+        leftovers++;
+      }
+    }
+    if (diaryChanged) this.write('health_diaries.json', diaries);
+    let sessionsChanged = false;
+    for (const [t, s] of this.sessions) if (gone(s.userId)) { this.sessions.delete(t); sessionsChanged = true; leftovers++; }
+    for (const [t, c] of this.challenges) if (gone(c.userId)) this.challenges.delete(t);
+    if (sessionsChanged) this.saveSessions();
+    const tomb = this.tombstones();
+    const have = new Set(tomb.map((t) => t.idHash));
+    let tombstonesAdded = 0;
+    for (const [idHash, at] of deleted) {
+      if (!have.has(idHash)) {
+        tomb.push({ idHash, deletedAt: at || Date.now() });
+        tombstonesAdded++;
+      }
+    }
+    if (tombstonesAdded) this.write('account_tombstones.json', tomb.slice(-50000));
+    return { leftovers, tombstonesAdded };
+  }
+
   async userStats() {
     const list = Object.values(this.users());
     return { total: list.length, recovered: list.filter((u) => u?.recoveredAt).length };

@@ -106,7 +106,11 @@ export function serverEnv(port: number, dataDir: string, opts: ServerOptions): N
     ADMIN_SECRET_CODE: opts.adminCode ?? '',
     ADMIN_USER_IDS: opts.adminUserIds ?? '',
     BACKUP_INTERVAL_HOURS: '',
+    // Production refuses to start without the deletion journal (audit H3). Tests that are not about the journal
+    // opt out explicitly; tests about it pass the real DELETION_LEDGER_* settings (and an empty override) in extraEnv.
+    VNUCHOK_ALLOW_NO_DELETION_LEDGER: '1',
   };
+  for (const k of Object.keys(env)) if (k.startsWith('DELETION_LEDGER_')) delete env[k];
   if (isPostgres()) {
     env.STORAGE_BACKEND = 'postgres';
     env.DATABASE_URL = testDatabaseUrl();

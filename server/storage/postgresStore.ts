@@ -176,6 +176,29 @@ export class PostgresStore implements Store {
     return (r.rowCount ?? 0) > 0;
   }
 
+  async findUserIdsByIdHashes(idHashes: ReadonlySet<string>) {
+    if (idHashes.size === 0) return [];
+    const r = await this.pool.query(
+      `SELECT id FROM ${this.t('users')} WHERE encode(sha256(convert_to(id, 'UTF8')), 'hex') = ANY($1::text[])`,
+      [[...idHashes]]
+    );
+    return r.rows.map((x: { id: string }) => x.id);
+  }
+
+  async purgeDeletedLeftovers(deleted: ReadonlyMap<string, number>) {
+    // Everything that belongs to an account is removed by ON DELETE CASCADE together with it, so the only thing
+    // that can be missing here is the tombstone itself.
+    let tombstonesAdded = 0;
+    for (const [idHash, at] of deleted) {
+      const r = await this.pool.query(
+        `INSERT INTO ${this.t('account_tombstones')} (id_hash, deleted_at) VALUES ($1, $2) ON CONFLICT (id_hash) DO NOTHING`,
+        [idHash, at || Date.now()]
+      );
+      tombstonesAdded += r.rowCount ?? 0;
+    }
+    return { leftovers: 0, tombstonesAdded };
+  }
+
   async userStats() {
     const r = await this.pool.query(
       `SELECT count(*)::int AS total, count(recovered_at)::int AS recovered FROM ${this.t('users')}`
