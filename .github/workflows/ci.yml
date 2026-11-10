@@ -1,0 +1,114 @@
+# Continuous integration for «Внучок». Runs on every push and pull request; needs NO secrets, deploys NOTHING.
+# Written 2026-11-10 for release 1.1. It has not been executed on GitHub yet (the author had no access to Actions);
+# every command below is a package.json script that was run locally. The first run is the proof.
+name: CI
+
+on:
+  push:
+    branches: ['**']
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  NODE_VERSION: '22'
+
+jobs:
+  checks:
+    name: Types, build, tests (JSON storage)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - name: Type check
+        run: npx tsc --noEmit
+      - name: Build the web client
+        run: npm run build
+      # Browser tests skip themselves when Playwright is not installed (it is not in this job); the `browser` job runs them.
+      - name: Unit, API, security and catalogue tests (JSON storage)
+        run: npm test
+
+  postgres:
+    name: Tests on PostgreSQL 16
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: vnuchok_test
+          POSTGRES_PASSWORD: vnuchok_test_password
+          POSTGRES_DB: vnuchok_test
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U vnuchok_test"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      # A throw-away database of this job only. The tests create and drop their own schemas in it.
+      TEST_DATABASE_URL: postgres://vnuchok_test:vnuchok_test_password@127.0.0.1:5432/vnuchok_test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - run: npm run build
+      - name: Tests on PostgreSQL
+        run: npm run test:pg
+
+  browser:
+    name: Browser tests (Chromium, WebGL by software)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - name: Install Playwright and Chromium (global, as the tests expect)
+        run: |
+          npm install -g playwright@1
+          playwright install --with-deps chromium
+      - name: Browser tests
+        run: node --experimental-strip-types --test tests/e2e/*.test.ts
+
+  dependencies:
+    name: Dependency audit (production dependencies)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - name: Audit (fails on high or critical)
+        run: npm audit --omit=dev --audit-level=high
+
+  secrets-scan:
+    name: No secrets or personal data in the tree
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Look for keys, tokens and private keys in tracked files
+        run: |
+          set -e
+          if git grep -nIE '(AKIA[0-9A-Z]{16}|-----BEGIN (RSA |EC |OPENSSH |)PRIVATE KEY-----|AIza[0-9A-Za-z_-]{35}|ghp_[0-9A-Za-z]{36}|sk-[A-Za-z0-9]{32,})' -- . ':!package-lock.json' ':!docs' ':!tests'; then
+            echo "A secret-like string is committed. Remove it and rotate the secret."; exit 1
+          fi
+          echo "no secret-like strings in tracked files"

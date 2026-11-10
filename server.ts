@@ -56,6 +56,7 @@ import { deleteAccount, revokeHealthConsent } from './server/deletion/lifecycle.
 import { JournalUnavailableError } from './server/deletion/journal.ts';
 import { buildAssetLinks, buildAasa } from './server/androidLinks.ts';
 import { NEW_LINK_RIGHTS, SHARE_TYPES, shareDenied, type ShareType } from './server/familyPermissions.ts';
+import { livezBody, readyzResult, publicHealthResult } from './server/health.ts';
 import { detectEmergency, emergencyReply, guardAnswer, HEALTH_POLICY_PROMPT, GENERAL_HONESTY_PROMPT } from './server/assistantSafety.ts';
 import { looksLikeHealthQuestion } from './src/utils/healthSafety.ts';
 import { CACHE_TTL_MS, makeFetchText, newsSourcesFromEnv, refreshNews, toApiResponse, type NewsCache } from './server/news.ts';
@@ -514,31 +515,28 @@ ${GENERAL_HONESTY_PROMPT}`;
 
 // ----------------- API Endpoints -----------------
 
-// Health check (/api/health and /healthz). Returns 503 when the storage is unavailable,
-// so load balancers and container health checks do not route traffic to a broken instance.
-async function handleHealthCheck(req: Request, res: Response) {
-  const isKeyConfigured = Boolean(process.env.GEMINI_API_KEY);
-  let storage = { ok: false, detail: 'not initialised' };
+// Health endpoints (server/health.ts): /livez = process alive (no database), /readyz = storage answers (503 otherwise, so
+// load balancers do not route traffic to a broken instance); /api/health and /healthz keep the old shape without internals.
+async function storageIsHealthy(): Promise<boolean> {
   try {
-    storage = store ? await store.healthCheck() : storage;
+    return store ? (await store.healthCheck()).ok : false;
   } catch {
-    storage = { ok: false, detail: 'health check failed' };
+    return false;
   }
-  const storageWritable = storage.ok;
-  const proto = (req.headers['x-forwarded-proto'] as string) || req.protocol;
-  res.status(storage.ok ? 200 : 503).json({
-    status: storage.ok ? 'ok' : 'degraded',
-    storageBackend: store?.kind ?? null,
-    service: 'vnuchok-web',
-    timestamp: Date.now(),
-    uptimeSeconds: Math.round(process.uptime()),
-    geminiConfigured: isKeyConfigured,
-    storageWritable,
-    httpsEnabled: proto === 'https',
-    primaryDomain: PRIMARY_DOMAIN || null,
-    memoryUsageMb: Math.round(process.memoryUsage().rss / (1024 * 1024)),
-    aiBudget: aiBudgetLimiter.getStats(),
-  });
+}
+app.get('/livez', (_req: Request, res: Response) => {
+  res.setHeader('Cache-Control', 'no-store');
+  return res.json(livezBody(Date.now()));
+});
+app.get('/readyz', ah(async (_req: Request, res: Response) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const r = readyzResult(await storageIsHealthy(), Date.now());
+  return res.status(r.code).json(r.body);
+}));
+async function handleHealthCheck(_req: Request, res: Response) {
+  res.setHeader('Cache-Control', 'no-store');
+  const r = publicHealthResult(await storageIsHealthy(), Date.now());
+  return res.status(r.code).json(r.body);
 }
 
 app.get('/api/health', ah(handleHealthCheck));
@@ -2018,6 +2016,9 @@ app.get('/api/admin/status', ah(async (req: Request, res: Response) => {
           : 'Исправна (JSON-хранилище)'
         : 'Недоступна — проверьте подключение к хранилищу',
       storageBackend: store.kind,
+      // Moved here from the public health endpoint: only an administrator sees installation details.
+      memoryUsageMb: Math.round(process.memoryUsage().rss / (1024 * 1024)),
+      aiBudget: aiBudgetLimiter.getStats(),
       backupVerified: lastBackupStatus.ok,
       deletionJournal: deletionRuntime ? deletionRuntime.status() : { mode: 'not_started', lastReconcile: null },
       lastBackupAt: lastBackupStatus.at,

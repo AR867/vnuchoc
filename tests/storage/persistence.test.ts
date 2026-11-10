@@ -142,8 +142,9 @@ test('health check сообщает о состоянии хранилища', a
   try {
     const h = await api(s, 'GET', '/api/health');
     assert.equal(h.status, 200);
-    assert.equal(h.body.storageBackend, isPostgres() ? 'postgres' : 'json');
     assert.equal(h.body.storageWritable, true);
+    // Public: nothing about the installation (release 1.1, P0 №7) — the storage kind is for administrators only.
+    assert.deepEqual(Object.keys(h.body).sort(), ['service', 'status', 'storageWritable', 'timestamp']);
   } finally {
     await s.stop();
   }
@@ -216,6 +217,9 @@ test('PostgreSQL: обрыв связи с базой → 503/500 без пот�
     await proxy.cut();
     const health = await api(s, 'GET', '/api/health');
     assert.equal(health.status, 503);
+    // The database is gone: not ready for traffic, but alive (a restart would not help, so the container is not killed).
+    assert.equal((await api(s, 'GET', '/readyz')).status, 503);
+    assert.equal((await api(s, 'GET', '/livez')).status, 200);
     const during = await api(s, 'POST', '/api/auth/login', { username: name, password: 'outage-pass-1' });
     assert.equal(during.status, 500);
     assert.equal(during.body.error, 'internal_server_error');
@@ -226,6 +230,7 @@ test('PostgreSQL: обрыв связи с базой → 503/500 без пот�
       if (!ok) await new Promise((r) => setTimeout(r, 200));
     }
     assert.ok(ok, 'server recovers when the database is back');
+    assert.equal((await api(s, 'GET', '/readyz')).status, 200);
     const after_ = await api(s, 'POST', '/api/auth/login', { username: name, password: 'outage-pass-1' });
     assert.equal(after_.status, 200);
     assert.equal(after_.body.user.id, u.user.id);

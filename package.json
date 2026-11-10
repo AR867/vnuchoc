@@ -21,6 +21,7 @@
     "deletion-journal": "node scripts/deletion-journal.ts",
     "android:twa": "node scripts/android-twa.ts",
     "check-links": "node scripts/check-links.ts",
+    "smoke": "node scripts/smoke.ts",
     "stand:synthetic": "node scripts/make-synthetic-data.ts"
   },
   "dependencies": {
