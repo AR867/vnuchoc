@@ -57,7 +57,8 @@ import { JournalUnavailableError } from './server/deletion/journal.ts';
 import { buildAssetLinks, buildAasa } from './server/androidLinks.ts';
 import { NEW_LINK_RIGHTS, SHARE_TYPES, shareDenied, type ShareType } from './server/familyPermissions.ts';
 import { livezBody, readyzResult, publicHealthResult } from './server/health.ts';
-import { detectEmergency, emergencyReply, guardAnswer, HEALTH_POLICY_PROMPT, GENERAL_HONESTY_PROMPT } from './server/assistantSafety.ts';
+import { parseTrustProxyHops } from './server/proxyConfig.ts';
+import { detectEmergency, emergencyReply, guardAnswer, boundHistory, HEALTH_POLICY_PROMPT, GENERAL_HONESTY_PROMPT } from './server/assistantSafety.ts';
 import { looksLikeHealthQuestion } from './src/utils/healthSafety.ts';
 import { CACHE_TTL_MS, makeFetchText, newsSourcesFromEnv, refreshNews, toApiResponse, type NewsCache } from './server/news.ts';
 import { HEALTH_DIARY_CONSENT_VERSION } from './src/utils/healthDiary.ts';
@@ -377,7 +378,15 @@ function jsonSize(v: unknown): number {
 // ----------------- App & Middleware -----------------
 const app = express();
 app.disable('x-powered-by');
-app.set('trust proxy', 1);
+// Number of proxies in front of the server (server/proxyConfig.ts). 0 = reachable directly: X-Forwarded-For is ignored.
+let trustProxyHops = 1;
+try {
+  trustProxyHops = parseTrustProxyHops(process.env.TRUST_PROXY_HOPS);
+} catch (err: any) {
+  console.error(`[config] ${err?.message || err}`);
+  process.exit(1);
+}
+app.set('trust proxy', trustProxyHops);
 
 const PRIMARY_DOMAIN = (process.env.PRIMARY_DOMAIN || '').trim().toLowerCase().replace(/\.+$/, '');
 
@@ -679,7 +688,8 @@ app.post('/api/chat', async (req: Request, res: Response) => {
 
   // A health question — by this message or by the last turns of the conversation — gets the strict policy and a checked
   // answer; every answer (cloud or built-in) passes through the same guard before it leaves the server.
-  const historyTurns: Array<{ role?: string; content?: string }> = Array.isArray(history) ? history.slice(-6) : [];
+  // The conversation comes from the client (body limit 8 MB): bound what the safety checks have to read.
+  const historyTurns = boundHistory(history);
   const recentUserText = historyTurns.map((t) => String(t?.content ?? '')).join('\n');
   const isHealth = looksLikeHealthQuestion(rawMessage) || historyTurns.filter((t) => t?.role === 'user').slice(-2).some((t) => looksLikeHealthQuestion(String(t?.content ?? '')));
   const finish = (
@@ -886,6 +896,8 @@ app.post('/api/auth/register', ah(async (req: Request, res: Response) => {
 // Pending 2FA challenges live in the store (valid for 10 minutes, max 5 wrong codes each),
 // so they work across several server instances.
 const MAX_2FA_FAILURES_PER_CHALLENGE = 5;
+const LOGIN_FAILURES_PER_ACCOUNT = 10;
+const LOGIN_FAILURE_WINDOW_MS = 15 * 60 * 1000;
 
 app.post('/api/auth/login', ah(async (req: Request, res: Response) => {
   const clientIp = clientIpOf(req);
@@ -903,6 +915,20 @@ app.post('/api/auth/login', ah(async (req: Request, res: Response) => {
   if (req.body?.clientVaultEntry || req.body?.allowSeamlessRecovery) recoveryStats.legacyVaultIgnored += 1;
 
   const normalizedTarget = normalizeUsernameLookup(String(username));
+
+  // Brute-force protection PER ACCOUNT (audit H10): the per-address limit above is walked around by spreading guesses over
+  // many addresses. Failed attempts for one account — from anywhere — are capped; the lock is temporary and a correct
+  // password after the window (or the recovery path) works again. Unknown names count too, so the lock itself does not
+  // tell an attacker whether an account exists.
+  const failKey = `login-fail:${normalizedTarget.slice(0, 120)}`;
+  if (rateLimiter.isBlocked(failKey, LOGIN_FAILURES_PER_ACCOUNT)) {
+    res.setHeader('Retry-After', String(Math.ceil(LOGIN_FAILURE_WINDOW_MS / 1000)));
+    return res.status(429).json({
+      error: 'account_temporarily_locked',
+      message: 'Слишком много неудачных попыток входа в этот аккаунт. Подождите 15 минут и попробуйте снова.',
+    });
+  }
+
   let user = await store.getUserByUsername(normalizedTarget);
 
   if (!user && recoveryToken) {
@@ -910,12 +936,15 @@ app.post('/api/auth/login', ah(async (req: Request, res: Response) => {
   }
 
   if (!user) {
+    rateLimiter.hit(failKey, LOGIN_FAILURES_PER_ACCOUNT, LOGIN_FAILURE_WINDOW_MS);
     return res.status(401).json({ error: 'user_not_found' });
   }
 
   if (!verifyPasswordHash(String(password), user.salt, user.passwordHash)) {
+    rateLimiter.hit(failKey, LOGIN_FAILURES_PER_ACCOUNT, LOGIN_FAILURE_WINDOW_MS);
     return res.status(401).json({ error: 'wrong_password' });
   }
+  rateLimiter.reset(failKey);
 
   // Check if 2-Factor Authentication is enabled for this user
   if (user.twoFactorEnabled && user.twoFactorSecret) {
@@ -2345,6 +2374,13 @@ self.addEventListener('activate', (event) => {
 async function startServer() {
   const isProd = process.env.NODE_ENV === 'production';
   let storageProtectedDirs: string[] = [];
+
+  // A redirected model endpoint would receive the API key and every question: production refuses it unless the operator
+  // says, explicitly, that this is a staging double (GEMINI_API_BASE_URL is for staging and tests).
+  if (isProd && process.env.GEMINI_API_BASE_URL && process.env.VNUCHOK_ALLOW_GEMINI_BASE_URL !== '1') {
+    console.error('[ai] GEMINI_API_BASE_URL задан в production: вопросы и ключ ушли бы на чужой адрес. Уберите переменную (для стенда — VNUCHOK_ALLOW_GEMINI_BASE_URL=1).');
+    process.exit(1);
+  }
 
   // ---- Storage: refuse to start rather than run on a wrong or empty store ----
   try {

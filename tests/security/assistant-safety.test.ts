@@ -18,9 +18,10 @@ import {
   guardAnswer,
   redactUnverified,
   OFFICIAL_HOSTS,
+  boundHistory,
   HEALTH_DISCLAIMER,
 } from '../../server/assistantSafety.ts';
-import { startServer, randomSecret, type TestServer } from './harness.ts';
+import { startServer, expectStartupFailure, randomSecret, type TestServer } from './harness.ts';
 
 // ---------------------------- unit: emergency ----------------------------
 
@@ -197,7 +198,7 @@ before(async () => {
   });
   await new Promise<void>((r) => model.listen(0, '127.0.0.1', r));
   const base = `http://127.0.0.1:${(model.address() as AddressInfo).port}`;
-  withModel = await startServer({ sessionSecret: randomSecret(), extraEnv: { GEMINI_API_KEY: 'test-key-not-real', GEMINI_API_BASE_URL: base, AI_RATE_LIMIT_PER_MINUTE: '1000' } });
+  withModel = await startServer({ sessionSecret: randomSecret(), extraEnv: { GEMINI_API_KEY: 'test-key-not-real', GEMINI_API_BASE_URL: base, VNUCHOK_ALLOW_GEMINI_BASE_URL: '1', AI_RATE_LIMIT_PER_MINUTE: '1000' } });
   noModel = await startServer({ sessionSecret: randomSecret() });
   limited = await startServer({ sessionSecret: randomSecret(), extraEnv: { AI_RATE_LIMIT_PER_MINUTE: '1' } });
 });
@@ -312,4 +313,59 @@ test('B-05 (сквозной): встроенная база отвечает п
   assert.match(r.body.answer, /103/);
   assert.match(r.body.answer, /112/);
   assert.equal(r.body.safety.level, 'health');
+});
+
+// ---------------------------- resistance to hostile input ----------------------------
+
+test('B-05: враждебный ввод не вешает проверки (время ограничено даже на очень длинных строках)', () => {
+  const nasty = [
+    'а '.repeat(200_000),
+    'сердце '.repeat(60_000),
+    'не могу '.repeat(60_000),
+    ('болит ' + 'в '.repeat(30)).repeat(20_000),
+    'https://' + 'a'.repeat(150_000) + '.ru',
+    '8 ' .repeat(150_000),
+    '1234567890'.repeat(30_000),
+    'принимайте ' + 'по 2 '.repeat(60_000),
+    'у вас ' + ', '.repeat(80_000),
+  ];
+  for (const text of nasty) {
+    const t0 = Date.now();
+    detectEmergency(text);
+    findHealthViolations(text);
+    redactUnverified(text, text.slice(0, 1000));
+    guardAnswer(text, { isHealth: true, known: text.slice(0, 1000) });
+    const ms = Date.now() - t0;
+    assert.ok(ms < 1500, `${text.slice(0, 20)}… (${text.length} зн.) обработано за ${ms} мс`);
+  }
+});
+
+test('B-05 (сквозной): огромная и странная история разговора не ломает ответ и не замедляет его', async () => {
+  ask('Хорошо.');
+  const huge = 'а '.repeat(1_500_000);
+  const t0 = Date.now();
+  const r = await chat(withModel, 'Как настроить громкость?', { history: [{ role: 'user', content: huge }, { role: 5, content: { a: 1 } }, null, 'строка', { role: 'user', content: 'у меня болит давление' }] });
+  assert.equal(r.status, 200);
+  assert.ok(Date.now() - t0 < 5000, 'ответ быстрый');
+  assert.equal(r.body.source, 'gemini');
+});
+
+test('B-05: история разговора от клиента ограничена по числу ходов и длине, мусор приводится к пустым ходам', () => {
+  assert.deepEqual(boundHistory(undefined), []);
+  assert.deepEqual(boundHistory('строка'), []);
+  const long = Array.from({ length: 50 }, (_, i) => ({ role: 'user', content: `ход ${i} ${'а'.repeat(10_000)}` }));
+  const out = boundHistory(long);
+  assert.equal(out.length, 6, 'только последние шесть ходов');
+  assert.ok(out[5].content.startsWith('ход 49'));
+  assert.ok(out.every((t) => t.content.length <= 2600));
+  const weird = boundHistory([null, 'x', 5, { role: 5, content: { a: 1 } }, { role: 'user', content: 'ok' }]);
+  assert.deepEqual(weird, [
+    { role: '', content: '' }, { role: '', content: '' }, { role: '', content: '' }, { role: '', content: '' }, { role: 'user', content: 'ok' },
+  ]);
+});
+
+test('B-05: production не запускается с переопределённым адресом модели без явного разрешения стенда', async () => {
+  const out = await expectStartupFailure({ sessionSecret: randomSecret(), env: { GEMINI_API_KEY: 'test-key-not-real', GEMINI_API_BASE_URL: 'http://127.0.0.1:9' } });
+  assert.match(out, /GEMINI_API_BASE_URL/);
+  assert.match(out, /VNUCHOK_ALLOW_GEMINI_BASE_URL=1/);
 });

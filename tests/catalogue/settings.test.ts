@@ -39,3 +39,12 @@ test('настройки: каждый вызов updateSettings на экран
   const unknown = [...used].filter((k) => !keys.has(k) && k !== 'notificationSettings');
   assert.deepEqual(unknown, [], 'экран настроек меняет несуществующие настройки');
 });
+
+test('вход: экран показывает понятное сообщение о временной блокировке, а не «проверьте данные»', () => {
+  const view = fs.readFileSync(path.join(ROOT, 'src/components/views/AuthView.tsx'), 'utf-8');
+  const api = fs.readFileSync(path.join(ROOT, 'server.ts'), 'utf-8');
+  assert.ok(api.includes("error: 'account_temporarily_locked'"), 'сервер отдаёт этот код');
+  const branch = view.slice(view.indexOf("res.error === 'account_temporarily_locked'"), view.indexOf("res.error === 'account_temporarily_locked'") + 400);
+  assert.match(branch, /rate_limited/);
+  assert.match(branch, /15 минут/);
+});

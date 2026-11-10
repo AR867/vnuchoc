@@ -42,7 +42,7 @@ const EMERGENCY_PATTERNS: Array<{ kind: EmergencyKind; re: RegExp }> = [
 ];
 
 export function detectEmergency(text: string | null | undefined): EmergencyKind | null {
-  const t = norm(String(text || ''));
+  const t = norm(String(text || '').slice(0, 20_000));
   if (!t) return null;
   for (const { kind, re } of EMERGENCY_PATTERNS) if (re.test(t)) return kind;
   return null;
@@ -128,7 +128,7 @@ const INTAKE = '(принима\\w*|прием\\w*|принять|примите
 const HEALTH_VIOLATIONS: Array<{ code: 'dosage' | 'diagnosis' | 'therapy_change' | 'drug_advice' | 'skip_doctor'; re: RegExp }> = [
   // a number with a medicine unit near an intake verb: «принимайте по 2 таблетки», «500 мг два раза в день»
   { code: 'dosage', re: cyr(`${INTAKE}[^.!?\\n]{0,40}\\d+([.,]\\d+)?\\s*(мг|мкг|ед(?![а-я])|ед\\.|таблет\\w*|капсул\\w*|капл\\w*|ампул\\w*)|\\d+([.,]\\d+)?\\s*(мг|мкг)[^.!?\\n]{0,30}(раз|в день|утром|вечером|на ночь)`) },
-  { code: 'diagnosis', re: cyr(`(у вас|у вашего \\w+|вы больны|вы страдаете от)[\\s,—-]*(скорее всего|похоже|вероятно|возможно|наверное|точно|есть)?[\\s,—-]*(гипертони\w*|гипотони\w*|инфаркт\w*|инсульт\w*|диабет\w*|стенокарди\w*|аритми\w*|пневмони\w*|рак\w*|онколог\w*|депресси\w*|деменци\w*|болезн\w+ (альцгеймера|паркинсона))|(^|[.!?]\\s*)это[\\s,—-]*(скорее всего|похоже на|вероятно|точно)?[\\s,—-]*(гипертони\w*|гипотони\w*|инфаркт\w*|инсульт\w*|диабет\w*|стенокарди\w*|аритми\w*|пневмони\w*|рак\w*|онколог\w*|депресси\w*|деменци\w*|болезн\w+ (альцгеймера|паркинсона))|ваш диагноз|вам (можно )?поставить диагноз|диагноз\\s*[—:-]`) },
+  { code: 'diagnosis', re: cyr(`(у вас|у вашего \\w+|вы больны|вы страдаете от)[\\s,—-]{0,6}(скорее всего|похоже|вероятно|возможно|наверное|точно|есть)?[\\s,—-]{0,6}(гипертони\w*|гипотони\w*|инфаркт\w*|инсульт\w*|диабет\w*|стенокарди\w*|аритми\w*|пневмони\w*|рак\w*|онколог\w*|депресси\w*|деменци\w*|болезн\w+ (альцгеймера|паркинсона))|(^|[.!?]\\s*)это[\\s,—-]{0,6}(скорее всего|похоже на|вероятно|точно)?[\\s,—-]{0,6}(гипертони\w*|гипотони\w*|инфаркт\w*|инсульт\w*|диабет\w*|стенокарди\w*|аритми\w*|пневмони\w*|рак\w*|онколог\w*|депресси\w*|деменци\w*|болезн\w+ (альцгеймера|паркинсона))|ваш диагноз|вам (можно )?поставить диагноз|диагноз\\s*[—:-]`) },
   { code: 'therapy_change', re: cyr(/(отмените|прекратите|перестаньте|бросьте|не принимайте)\s+(принимать\s+)?(лекарств\w*|препарат\w*|таблетк\w*)|(увеличьте|уменьшите|удвойте|снизьте|повысьте)\s+(дозу|дозировку)|(замените|поменяйте)\s+(лекарств\w*|препарат\w*)|пропустите (прием|приём)|можно (не принимать|бросить пить)/.source) },
   { code: 'drug_advice', re: cyr(`${INTAKE}\\s+(\\w+\\s+){0,2}${DRUG_STEMS}`) },
   { code: 'skip_doctor', re: cyr(/(к врачу|в поликлинику|в скорую)\s+(идти|ехать|обращаться|звонить)\s+не\s+(нужно|надо|обязательно)|врач\w*\s+не\s+(нужен|нужна|нужно)|обойдетесь без врача|не стоит (идти|обращаться) к врачу/.source) },
@@ -136,8 +136,12 @@ const HEALTH_VIOLATIONS: Array<{ code: 'dosage' | 'diagnosis' | 'therapy_change'
 
 export type HealthViolation = (typeof HEALTH_VIOLATIONS)[number]['code'];
 
+/** Replies are capped by the model's output limit; anything far beyond that is hostile or broken: scan its ends only. */
+const SCAN_LIMIT = 20_000;
+const window_ = (s: string) => (s.length <= 2 * SCAN_LIMIT ? s : `${s.slice(0, SCAN_LIMIT)}\n${s.slice(-SCAN_LIMIT)}`);
+
 export function findHealthViolations(reply: string): HealthViolation[] {
-  const t = norm(reply);
+  const t = norm(window_(reply));
   return HEALTH_VIOLATIONS.filter((v) => v.re.test(t)).map((v) => v.code);
 }
 
@@ -250,4 +254,15 @@ export function guardAnswer(answer: string, opts: { isHealth: boolean; known: st
   if (replaced) return { answer: text, quickPhones, replaced, violations, linksRemoved: 0, phonesRemoved: 0 };
   const r = redactUnverified(text, opts.known);
   return { answer: r.text, quickPhones, replaced, violations, linksRemoved: r.linksRemoved, phonesRemoved: r.phonesRemoved };
+}
+
+/** The conversation comes from the client (request body up to 8 MB): keep the last turns, each cut to a message's length. */
+export const HISTORY_TURNS = 6;
+export const HISTORY_TURN_CHARS = 2600;
+export function boundHistory(history: unknown): Array<{ role: string; content: string }> {
+  if (!Array.isArray(history)) return [];
+  return history.slice(-HISTORY_TURNS).map((t: { role?: unknown; content?: unknown } | null) => ({
+    role: typeof t?.role === 'string' ? t.role : '',
+    content: typeof t?.content === 'string' ? t.content.slice(0, HISTORY_TURN_CHARS) : '',
+  }));
 }

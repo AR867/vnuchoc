@@ -130,6 +130,8 @@ export const AuthView: React.FC<AuthViewProps> = ({ onSuccess, initialMode = 'lo
           );
         } else if (res.error === 'wrong_password') {
           setError('Неверный пароль. Проверьте раскладку клавиатуры и попробуйте ещё раз.');
+        } else if (res.error === 'account_temporarily_locked' || res.error === 'rate_limited') {
+          setError('Слишком много попыток входа. Это защита вашего аккаунта: подождите 15 минут и попробуйте снова.');
         } else {
           setError('Не удалось выполнить вход. Проверьте введённые данные и повторите попытку.');
         }
