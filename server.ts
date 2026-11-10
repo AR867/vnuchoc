@@ -5,7 +5,6 @@ import fs from 'fs';
 import path from 'path';
 import crypto from 'crypto';
 import dotenv from 'dotenv';
-import { XMLParser } from 'fast-xml-parser';
 import { GoogleGenAI, ThinkingLevel } from '@google/genai';
 import { fileURLToPath } from 'url';
 import {
@@ -52,6 +51,7 @@ import type {
   StoredFeedback,
 } from './server/storage/types.ts';
 import { startBackupScheduler, type BackupRunStatus } from './server/backup/scheduler.ts';
+import { CACHE_TTL_MS, makeFetchText, newsSourcesFromEnv, refreshNews, toApiResponse, type NewsCache } from './server/news.ts';
 import { HEALTH_DIARY_CONSENT_VERSION } from './src/utils/healthDiary.ts';
 import { isDemoRecordId } from './src/utils/healthDiaryStorage.ts';
 
@@ -725,219 +725,42 @@ app.post('/api/chat', async (req: Request, res: Response) => {
   }
 });
 
-// ----------------- Real News Aggregator with Cache -----------------
-interface NewsItem {
-  id: string;
-  title: string;
-  src: 'РИА Новости' | 'ТАСС' | 'РБК';
-  date: string;
-  timestamp: number;
-  cat: 'Все' | 'Россия' | 'Мир' | 'Общество' | 'Экономика' | 'Технологии' | 'Спорт';
-  desc: string;
-  url: string;
-}
+// ----------------- News (real feeds only; see server/news.ts) -----------------
+// There is no built-in «fallback» news: when no feed can be read the API answers with an empty list and an
+// honest message. The feed list can be overridden with NEWS_FEEDS_JSON (staging, tests).
+const NEWS_SOURCES = newsSourcesFromEnv(process.env.NEWS_FEEDS_JSON);
+const fetchNewsText = makeFetchText(4000);
+let newsCache: NewsCache = { items: [], updatedAt: 0, sourceStatus: {} };
+let newsLastAttempt = 0;
+let newsRefreshing: Promise<void> | null = null;
 
-let cachedNews: {
-  items: NewsItem[];
-  updatedAt: number;
-  sourceStatus: Record<string, 'ok' | 'error'>;
-} = {
-  items: [],
-  updatedAt: 0,
-  sourceStatus: { 'РИА Новости': 'ok', 'ТАСС': 'ok', 'РБК': 'ok' },
-};
-
-function classifyCategory(title: string, desc: string): NewsItem['cat'] {
-  const text = `${title} ${desc}`.toLowerCase();
-  if (text.includes('спорт') || text.includes('матч') || text.includes('турнир') || text.includes('кубок') || text.includes('олимпиад')) return 'Спорт';
-  if (text.includes('технолог') || text.includes('ит ') || text.includes('ии') || text.includes('смартфон') || text.includes('нейросет') || text.includes('интернет') || text.includes('цифров')) return 'Технологии';
-  if (text.includes('экономик') || text.includes('рубл') || text.includes('инфляци') || text.includes('пенси') || text.includes('банк') || text.includes('ставк') || text.includes('выплат')) return 'Экономика';
-  if (text.includes('обществ') || text.includes('школ') || text.includes('врач') || text.includes('поезд') || text.includes('музе') || text.includes('погод') || text.includes('транспорт')) return 'Общество';
-  if (text.includes('сша') || text.includes('кита') || text.includes('европ') || text.includes('мир') || text.includes('оон') || text.includes('стран') || text.includes('зарубеж')) return 'Мир';
-  return 'Россия';
-}
-
-function formatDateRu(dateStr: string): string {
-  try {
-    const d = new Date(dateStr);
-    if (!isNaN(d.getTime())) {
-      return d.toLocaleDateString('ru-RU', { day: 'numeric', month: 'long', year: 'numeric' });
-    }
-  } catch (e) {}
-  return 'Недавно';
-}
-
-async function fetchWithTimeout(url: string, timeoutMs = 4500): Promise<string> {
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    const res = await fetch(url, {
-      signal: controller.signal,
-      headers: {
-        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
-        Accept: 'application/rss+xml, application/xml, text/xml, */*',
-      },
-    });
-    clearTimeout(timeout);
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    return await res.text();
-  } catch (err) {
-    clearTimeout(timeout);
-    throw err;
-  }
-}
-
-async function refreshNewsFeeds(): Promise<typeof cachedNews> {
-  const parser = new XMLParser({
-    ignoreAttributes: false,
-    attributeNamePrefix: '@_',
-  });
-
-  const feeds: Array<{ src: NewsItem['src']; urls: string[] }> = [
-    {
-      src: 'РИА Новости',
-      urls: ['https://ria.ru/export/rss2/archive/index.xml', 'https://ria.ru/export/rss2/index.xml'],
-    },
-    {
-      src: 'ТАСС',
-      urls: ['https://tass.ru/rss/v2.xml', 'http://tass.ru/rss/v2.xml'],
-    },
-    {
-      src: 'РБК',
-      urls: ['https://rssexport.rbc.ru/rbcnews/news/30/full.rss'],
-    },
-  ];
-
-  const aggregated: NewsItem[] = [];
-  const status: Record<string, 'ok' | 'error'> = {
-    'РИА Новости': 'error',
-    'ТАСС': 'error',
-    'РБК': 'error',
-  };
-
-  for (const feed of feeds) {
-    let success = false;
-    for (const url of feed.urls) {
+async function refreshNewsCache(): Promise<void> {
+  // Concurrent requests share one refresh instead of each hitting the sources.
+  if (!newsRefreshing) {
+    newsRefreshing = (async () => {
       try {
-        const xml = await fetchWithTimeout(url, 4000);
-        const parsed = parser.parse(xml);
-        const channel = parsed?.rss?.channel || parsed?.feed;
-        const rawItems = channel?.item || channel?.entry || [];
-        const itemsList = Array.isArray(rawItems) ? rawItems : [rawItems];
-
-        for (const item of itemsList.slice(0, 10)) {
-          const rawTitle = item.title || '';
-          const title = typeof rawTitle === 'string' ? rawTitle.trim() : String(rawTitle?.['#text'] || '').trim();
-          const rawLink = item.link || '';
-          const link = typeof rawLink === 'string' ? rawLink.trim() : String(rawLink?.['@_href'] || rawLink?.['#text'] || '').trim();
-          const rawDesc = item.description || item.summary || '';
-          let desc = typeof rawDesc === 'string' ? rawDesc : String(rawDesc?.['#text'] || '');
-          // Strip HTML tags from description
-          desc = desc.replace(/<[^>]+>/g, '').trim();
-
-          const pubDate = item.pubDate || item.published || item.updated || '';
-          const timestamp = new Date(pubDate).getTime() || Date.now();
-
-          if (title && link) {
-            aggregated.push({
-              id: `${feed.src}-${title.slice(0, 20)}`,
-              title,
-              src: feed.src,
-              date: formatDateRu(pubDate),
-              timestamp,
-              cat: classifyCategory(title, desc),
-              desc: desc || 'Подробности читайте в оригинальной публикации источника.',
-              url: link,
-            });
-          }
-        }
-
-        if (aggregated.length > 0) {
-          success = true;
-          status[feed.src] = 'ok';
-          break;
-        }
-      } catch (err) {
-        // try next URL
+        newsCache = await refreshNews(newsCache, NEWS_SOURCES, fetchNewsText, Date.now());
+      } finally {
+        newsLastAttempt = Date.now();
+        newsRefreshing = null;
       }
-    }
+    })();
   }
-
-  // Deduplicate and sort by recency
-  const seenTitles = new Set<string>();
-  const uniqueItems: NewsItem[] = [];
-
-  for (const item of aggregated) {
-    const key = item.title.toLowerCase().replace(/[^a-zа-я0-9]/gi, '');
-    if (!seenTitles.has(key)) {
-      seenTitles.add(key);
-      uniqueItems.push(item);
-    }
-  }
-
-  uniqueItems.sort((a, b) => b.timestamp - a.timestamp);
-
-  // If live aggregated items found, store in cache
-  if (uniqueItems.length > 0) {
-    cachedNews = {
-      items: uniqueItems,
-      updatedAt: Date.now(),
-      sourceStatus: status,
-    };
-  } else if (cachedNews.items.length === 0) {
-    // Verified fallback snapshot
-    cachedNews = {
-      items: [
-        {
-          id: 'fb-1',
-          title: 'Социальный фонд сообщил о графике выплат и пособий в текущем месяце',
-          src: 'РИА Новости',
-          date: 'Сегодня',
-          timestamp: Date.now() - 3600000,
-          cat: 'Экономика',
-          desc: 'СФР напомнил гражданам о единых датах перечисления детских выплат и пенсий на банковские карты.',
-          url: 'https://ria.ru',
-        },
-        {
-          id: 'fb-2',
-          title: 'В России расширили список услуг, доступных гражданам в электронном виде',
-          src: 'ТАСС',
-          date: 'Сегодня',
-          timestamp: Date.now() - 7200000,
-          cat: 'Общество',
-          desc: 'На портале Госуслуг появились новые пошаговые сервисы для оформления справок без личного визита в ведомства.',
-          url: 'https://tass.ru',
-        },
-        {
-          id: 'fb-3',
-          title: 'Центробанк предупредил о новых схемах телефонного мошенничества',
-          src: 'РБК',
-          date: 'Вчера',
-          timestamp: Date.now() - 86400000,
-          cat: 'Технологии',
-          desc: 'Регулятор призвал не верить звонкам от имени сотрудников правоохранительных органов и проверять информацию лично.',
-          url: 'https://www.rbc.ru',
-        },
-      ],
-      updatedAt: Date.now(),
-      sourceStatus: { 'РИА Новости': 'ok', 'ТАСС': 'ok', 'РБК': 'ok' },
-    };
-  }
-
-  return cachedNews;
+  return newsRefreshing;
 }
 
-app.get('/api/news', async (req: Request, res: Response) => {
-  // If cache is older than 8 minutes, refresh in background or synchronously
+app.get('/api/news', async (_req: Request, res: Response) => {
   const now = Date.now();
-  if (now - cachedNews.updatedAt > 8 * 60 * 1000 || cachedNews.items.length === 0) {
+  // Refresh when the cache is old, or when it is empty and the last attempt was not just now.
+  const due = now - newsLastAttempt > CACHE_TTL_MS || (newsCache.items.length === 0 && now - newsLastAttempt > 30_000);
+  if (due) {
     try {
-      await refreshNewsFeeds();
+      await refreshNewsCache();
     } catch (err) {
       console.error('Failed refreshing news feeds:', err);
     }
   }
-  return res.json(cachedNews);
+  return res.json(toApiResponse(newsCache, Date.now()));
 });
 
 // ----------------- Real Authentication API -----------------
@@ -2662,7 +2485,7 @@ async function startServer() {
 
   // Preload news cache (can be disabled for isolated test runs)
   if (process.env.VNUCHOK_DISABLE_NEWS_PRELOAD !== '1') {
-    refreshNewsFeeds().catch((err) => console.error('Initial news fetch error:', err));
+    refreshNewsCache().catch((err: unknown) => console.error('Initial news fetch error:', err));
   }
 
   const server = app.listen(PORT, '0.0.0.0', () => {

@@ -566,7 +566,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
       {/* VINNUCHOK 8.0 SIGNATURE BLOCK 3: «📰 НОВОСТИ» PREVIEW CARD            */}
       {/* ===================================================================== */}
       <section
-        aria-label="Свежие проверенные новости"
+        aria-label="Новости"
         className="p-4 sm:p-6 rounded-3xl bg-white/90 dark:bg-[#0B1936]/95 backdrop-blur-xl border-2 border-white dark:border-sky-800/70 shadow-[0_10px_30px_rgba(2,132,199,0.1)] space-y-3"
       >
         <div className="flex items-center justify-between gap-2">

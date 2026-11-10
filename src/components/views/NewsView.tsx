@@ -1,7 +1,8 @@
 import React, { useState, useEffect } from 'react';
 import { RefreshCw, ExternalLink, Search, AlertCircle, Clock, WifiOff, Sparkles, X } from 'lucide-react';
 import { NewsItem } from '../../types';
-import { api } from '../../services/api';
+import { api, NEWS_UNAVAILABLE_MESSAGE } from '../../services/api';
+import { Button, Notice } from '../ui';
 import { useSettings } from '../../context/SettingsContext';
 import { useOnlineStatus } from '../../hooks/useOnlineStatus';
 import { AnimatedNewsIcon } from '../AnimatedSectionIcons';
@@ -18,6 +19,8 @@ export const NewsView: React.FC<NewsViewProps> = ({ onAskVinni }) => {
   const [loading, setLoading] = useState<boolean>(true);
   const [updatedAt, setUpdatedAt] = useState<number>(0);
   const [sourceStatus, setSourceStatus] = useState<Record<string, 'ok' | 'error'>>({});
+  const [feedMessage, setFeedMessage] = useState<string>('');
+  const [feedStatus, setFeedStatus] = useState<'ok' | 'partial' | 'unavailable'>('ok');
   const [selectedCategory, setSelectedCategory] = useState<string>('Все');
   const [search, setSearch] = useState<string>('');
   const [newsAction, setNewsAction] = useState<'idle' | 'opened' | 'refreshed'>('idle');
@@ -35,6 +38,8 @@ export const NewsView: React.FC<NewsViewProps> = ({ onAskVinni }) => {
     setNews(res.items);
     setUpdatedAt(res.updatedAt);
     setSourceStatus(res.sourceStatus || {});
+    setFeedStatus(res.status ?? (res.items.length > 0 ? 'ok' : 'unavailable'));
+    setFeedMessage(res.message ?? (res.items.length > 0 ? '' : NEWS_UNAVAILABLE_MESSAGE));
     setLoading(false);
   };
 
@@ -193,10 +198,15 @@ export const NewsView: React.FC<NewsViewProps> = ({ onAskVinni }) => {
       </div>
 
       {/* News Content */}
+      {news.length > 0 && feedStatus !== 'ok' && feedMessage && (
+        <Notice kind="warning" title={feedStatus === 'partial' ? 'Не все источники ответили' : 'Новости'}>
+          {feedMessage}
+        </Notice>
+      )}
       {loading && news.length === 0 ? (
         <div className="p-12 text-center bg-white dark:bg-[#0B1936] rounded-3xl border border-sky-200 dark:border-sky-800">
           <RefreshCw className="w-8 h-8 animate-spin text-sky-500 mx-auto mb-3" />
-          <p className="font-bold text-slate-700 dark:text-slate-300">Загрузка официальных новостных сводок...</p>
+          <p className="font-bold text-slate-700 dark:text-slate-300">Загружаем новости…</p>
         </div>
       ) : !isOnline && news.length === 0 ? (
         <div className="p-10 text-center bg-white dark:bg-[#0B1936] rounded-3xl border border-sky-200 dark:border-sky-800 space-y-3">
@@ -207,6 +217,20 @@ export const NewsView: React.FC<NewsViewProps> = ({ onAskVinni }) => {
           <p className="text-sm text-slate-600 dark:text-slate-400 max-w-md mx-auto">
             Разделы «Инструкции», «Моя цифровая аптечка» и «Антимошенник» полностью доступны без интернета.
           </p>
+        </div>
+      ) : news.length === 0 ? (
+        <div className="space-y-3" data-testid="news-unavailable">
+          <Notice
+            kind="error"
+            title="Новости недоступны"
+            action={
+              <Button size="md" onClick={handleRefresh} disabled={loading}>
+                Попробовать снова
+              </Button>
+            }
+          >
+            {feedMessage || NEWS_UNAVAILABLE_MESSAGE}
+          </Notice>
         </div>
       ) : filteredNews.length === 0 ? (
         <div className="p-10 text-center bg-white dark:bg-[#0B1936] rounded-3xl border border-sky-200 dark:border-sky-800">
@@ -244,9 +268,9 @@ export const NewsView: React.FC<NewsViewProps> = ({ onAskVinni }) => {
                 {featuredNews.title}
               </h2>
 
-              <p className="text-base sm:text-lg text-sky-100/95 leading-relaxed max-w-4xl">
-                {featuredNews.desc}
-              </p>
+              {featuredNews.desc && (
+                <p className="text-base sm:text-lg text-sky-100/95 leading-relaxed max-w-4xl">{featuredNews.desc}</p>
+              )}
 
               <div className="pt-2 flex flex-wrap items-center gap-2.5">
                 <a

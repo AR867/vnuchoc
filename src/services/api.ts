@@ -26,9 +26,24 @@ export interface ChatResponse {
 
 export interface NewsResponse {
   items: NewsItem[];
+  /** when real items were last read from the sources (ms); 0 = never */
   updatedAt: number;
   sourceStatus: Record<string, 'ok' | 'error'>;
+  status?: 'ok' | 'partial' | 'unavailable';
+  /** the items are old: the last refresh failed */
+  stale?: boolean;
+  message?: string;
 }
+
+export const NEWS_UNAVAILABLE_MESSAGE = 'Не удалось загрузить новости. Попробуйте позже.';
+const NEWS_UNAVAILABLE: NewsResponse = {
+  items: [],
+  updatedAt: 0,
+  sourceStatus: {},
+  status: 'unavailable',
+  stale: false,
+  message: NEWS_UNAVAILABLE_MESSAGE,
+};
 
 const API_BASE = '';
 const TOKEN_STORAGE_KEY = 'vnuchok_auth_token';
@@ -205,13 +220,11 @@ export const api = {
         headers: getHeaders(false),
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      return await res.json();
-    } catch (err) {
-      return {
-        items: [],
-        updatedAt: Date.now(),
-        sourceStatus: { 'РИА Новости': 'error', 'ТАСС': 'error', 'РБК': 'error' },
-      };
+      const data = (await res.json()) as NewsResponse;
+      return Array.isArray(data?.items) ? data : NEWS_UNAVAILABLE;
+    } catch {
+      // No invented items and no «just updated»: an honest empty state.
+      return NEWS_UNAVAILABLE;
     }
   },
 
