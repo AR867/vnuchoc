@@ -273,6 +273,10 @@ export async function* runTurn(deps: OrchestratorDeps, input: TurnInput): AsyncG
             yield { type: 'sources', sources: [...sources.values()] };
           }
           if (c.name === 'search_web' || c.name === 'read_page') usedWeb = true;
+          if (out.usage) {
+            inTok += out.usage.input;
+            outTok += out.usage.output;
+          }
           if (out.untrustedText) {
             toolFacts.push(out.untrustedText.text);
             response.content = untrustedBlock(out.untrustedText.kind, out.untrustedText.label, out.untrustedText.text, 14_000);

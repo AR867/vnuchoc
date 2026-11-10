@@ -16,6 +16,7 @@ import {
 import { createAssistant } from './server/ai/index.ts';
 import { mountAiRoutes } from './server/ai/routes.ts';
 import { knowledgeFor, scamHints } from './server/ai/services.ts';
+import { searchWeb, readPage } from './server/ai/web.ts';
 import {
   RUSSIAN_CITIES_COORDS,
   interpretWmoWeatherCode,
@@ -648,6 +649,8 @@ const assistant = createAssistant({
   sessionSecret: SESSION_SECRET,
   log: (l) => console.info(`[ai] ${JSON.stringify(l)}`),
   services: {
+    searchWeb: (query, signal) => searchWeb(assistant.provider, assistant.cfg, query, signal),
+    readPage: (url, signal) => readPage(url, { signal, log: (l) => console.info(`[ai] ${JSON.stringify(l)}`) }),
     findNews: (topic) => {
       const t = topic.toLowerCase().replace(/ё/g, 'е').trim();
       return newsCache.items
