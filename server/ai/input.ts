@@ -24,6 +24,7 @@ export interface ParsedChat {
   documents: Array<{ name: string; text: string; kind: 'document' | 'ocr' }>;
   webSearch: boolean;
   useMemory: boolean;
+  lesson?: { id: string; step: number };
 }
 export type ParseResult = { ok: true; value: ParsedChat } | { ok: false; status: number; error: string; message: string };
 
@@ -77,6 +78,7 @@ export function parseChatBody(body: any, sanitize: (s: string, max: number) => s
   }
   const mode = MODES.includes(b.mode) ? b.mode : MODES.includes(b.detailMode) ? b.detailMode : 'step_by_step';
   const scenario = SCENARIOS.includes(b.scenario) ? (b.scenario as Scenario) : undefined;
+  const lesson = b.lesson && typeof b.lesson === 'object' && typeof b.lesson.id === 'string' && b.lesson.id.length <= 100 && Number.isInteger(b.lesson.step) && b.lesson.step >= 0 && b.lesson.step <= 200 ? { id: b.lesson.id, step: b.lesson.step } : undefined;
   return {
     ok: true,
     value: {
@@ -84,11 +86,12 @@ export function parseChatBody(body: any, sanitize: (s: string, max: number) => s
       history: b.history,
       mode,
       voice: b.voice === true,
-      scenario: scenario ?? (documents.length ? 'document' : undefined),
+      scenario: lesson ? 'learning' : (scenario ?? (documents.length ? 'document' : undefined)),
       image,
       documents,
       webSearch: b.webSearch !== false,
       useMemory: b.useMemory !== false,
+      ...(lesson ? { lesson } : {}),
     },
   };
 }

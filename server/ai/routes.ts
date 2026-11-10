@@ -28,6 +28,7 @@ export interface AiRouteDeps {
   recordCall(key: string): void;
   rateLimit(key: string, max: number, windowMs: number): boolean;
   scamHints?(text: string): string;
+  lessonContext?(id: string, step: number): string;
   /** facts the person allowed to be remembered, when memory is on for them */
   loadMemory?(userId: string): Promise<string[]>;
   /** the saved on/off choice of web search for this person (default on) */
@@ -92,7 +93,7 @@ export function mountAiRoutes(d: AiRouteDeps): { orchestrator: OrchestratorDeps 
         webPref = true;
       }
     }
-    const extraKnowledge = v.scenario === 'scam_check' && d.scamHints ? d.scamHints(v.message) : undefined;
+    const extraKnowledge = v.lesson && d.lessonContext ? d.lessonContext(v.lesson.id, v.lesson.step) : v.scenario === 'scam_check' && d.scamHints ? d.scamHints(v.message) : undefined;
     return {
       abort,
       input: {

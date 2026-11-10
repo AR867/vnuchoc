@@ -18,6 +18,8 @@ import { mountAiRoutes } from './server/ai/routes.ts';
 import { knowledgeFor, scamHints } from './server/ai/services.ts';
 import { searchWeb, readPage } from './server/ai/web.ts';
 import { ProfileService, parseDataKey } from './server/ai/profile.ts';
+import { mountDocumentRoutes } from './server/ai/documentRoutes.ts';
+import { lessonCatalog, lessonExists, lessonContext, lessonDetail } from './server/ai/lessons.ts';
 import { mountProfileRoutes } from './server/ai/profileRoutes.ts';
 import {
   RUSSIAN_CITIES_COORDS,
@@ -671,6 +673,14 @@ const assistant = createAssistant({
   log: (l) => console.info(`[ai] ${JSON.stringify(l)}`),
   services: {
     profile: aiProfile,
+    lessons: {
+      catalog: lessonCatalog,
+      exists: lessonExists,
+      get: (id) => {
+        const l = lessonDetail(id);
+        return l ? { id: l.id, title: l.title } : null;
+      },
+    },
     searchWeb: (query, signal) => searchWeb(assistant.provider, assistant.cfg, query, signal),
     readPage: (url, signal) => readPage(url, { signal, log: (l) => console.info(`[ai] ${JSON.stringify(l)}`) }),
     findNews: (topic) => {
@@ -699,8 +709,20 @@ mountAiRoutes({
   recordCall: (key) => aiBudgetLimiter.recordCloudCall(key),
   rateLimit: checkRateLimit,
   scamHints,
+  lessonContext,
   loadMemory: (userId) => aiProfile.activeMemoryTexts(userId),
   loadWebSearchPref: async (userId) => (await aiProfile.get(userId)).settings.webSearch,
+  log: (l) => console.info(`[ai] ${JSON.stringify(l)}`),
+});
+mountDocumentRoutes({
+  app,
+  cfg: assistant.cfg,
+  provider: assistant.provider,
+  usage: assistant.usage,
+  getUserId: async (req) => (await getSessionUser(req))?.id ?? null,
+  clientIp: clientIpOf,
+  rateLimit: checkRateLimit,
+  sanitize: sanitizeText,
   log: (l) => console.info(`[ai] ${JSON.stringify(l)}`),
 });
 mountProfileRoutes({

@@ -62,7 +62,7 @@ export interface ToolServices {
   getInstruction(id: string): { id: string; title: string } | null;
   findPhones(query: string): Array<{ name: string; number: string; note?: string }>;
   findNews?(topic: string): Array<{ title: string; source: string; url: string; publishedAt: string }>;
-  lessons?: { catalog(): Array<{ id: string; title: string; goal: string }>; exists(id: string): boolean };
+  lessons?: { catalog(query?: string): Array<{ id: string; title: string; goal: string }>; exists(id: string): boolean; get(id: string): { id: string; title: string } | null };
   profile?: ProfileWriter;
 }
 
@@ -334,8 +334,8 @@ export function buildTools(s: ToolServices, opts: { webSearch: boolean }): ToolD
       args: { type: 'object', properties: { lessonId: str(60) }, required: ['lessonId'] },
       result: { type: 'object', properties: { shown: { type: 'boolean' } } },
       async run(args) {
-        if (!s.lessons!.exists(args.lessonId)) return { status: 'error', code: 'unknown_lesson', message: 'Такого урока нет.' };
-        const l = s.lessons!.catalog().find((x) => x.id === args.lessonId)!;
+        const l = s.lessons!.get(args.lessonId);
+        if (!l) return { status: 'error', code: 'unknown_lesson', message: 'Такого урока нет.' };
         return { status: 'ok', data: { shown: true }, action: { kind: 'start_lesson', lessonId: l.id, label: `Начать урок: ${l.title}` } };
       },
     });
@@ -343,11 +343,11 @@ export function buildTools(s: ToolServices, opts: { webSearch: boolean }): ToolD
       name: 'list_lessons',
       kind: 'read',
       auth: 'none',
-      description: 'Список обучающих уроков Винни (идентификатор, название, цель).',
-      args: { type: 'object', properties: {} },
+      description: 'Найти обучающие уроки Винни по теме (идентификатор, название, цель). Уроки — это пошаговые инструкции приложения.',
+      args: { type: 'object', properties: { topic: str(100, 0) } },
       result: { type: 'object', properties: { lessons: { type: 'array', maxItems: 40, items: { type: 'object', properties: { id: str(60), title: str(200), goal: str(400, 0) } } } } },
-      async run() {
-        return { status: 'ok', data: { lessons: s.lessons!.catalog() } };
+      async run(args) {
+        return { status: 'ok', data: { lessons: s.lessons!.catalog(args.topic).slice(0, 12).map((l) => ({ id: l.id, title: l.title.slice(0, 200), goal: String(l.goal ?? '').slice(0, 400) })) } };
       },
     });
   }

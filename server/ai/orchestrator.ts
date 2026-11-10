@@ -44,7 +44,7 @@ export interface TurnInput {
   documents?: Array<{ name: string; text: string; kind: 'document' | 'ocr' }>;
   memory?: string[];
   webSearch: boolean;
-  /** extra trusted text added to the knowledge block (e.g. rule-based scam signals) */
+  /** extra trusted text added to the knowledge block (e.g. rule-based scam signals, the lesson being taught) */
   extraKnowledge?: string;
   signal?: AbortSignal;
 }
@@ -191,7 +191,7 @@ export async function* runTurn(deps: OrchestratorDeps, input: TurnInput): AsyncG
   const webAllowed = input.webSearch && cfg.webSearch;
   const registry = deps.registry;
   const declarations = registry.declarations(input.userId !== null).filter((t) => webAllowed || (t.name !== 'search_web' && t.name !== 'read_page'));
-  const knowledgeText = [knowledge.context, input.extraKnowledge].filter(Boolean).join('\n\n');
+  const knowledgeText = [input.extraKnowledge, knowledge.context].filter(Boolean).join('\n\n'); // the scenario's own material comes first: it must not be cut off
   const system = composeSystemPrompt({
     now: new Date(now),
     mode: input.mode,
