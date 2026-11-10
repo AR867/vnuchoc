@@ -9,8 +9,6 @@
  */
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import http from 'node:http';
-import type { AddressInfo } from 'node:net';
 import {
   detectEmergency,
   emergencyReply,
@@ -22,6 +20,7 @@ import {
   HEALTH_DISCLAIMER,
 } from '../../server/assistantSafety.ts';
 import { startServer, expectStartupFailure, randomSecret, type TestServer } from './harness.ts';
+import { startFakeGemini, type FakeGemini } from '../fixtures/fakeGemini.ts';
 
 // ---------------------------- unit: emergency ----------------------------
 
@@ -171,51 +170,35 @@ test('B-05: известные и официальные адреса остаю
 });
 
 // ---------------------------- end to end ----------------------------
+// The model is a scripted endpoint (tests/fixtures/fakeGemini.ts): the real SDK and HTTP stack, scripted words.
 
-interface Captured {
-  requests: Array<{ url: string; body: any }>;
-  reply: { status: number; text: string };
-}
-let model: http.Server;
-const cap: Captured = { requests: [], reply: { status: 200, text: 'Готово.' } };
+let fake: FakeGemini;
 let withModel: TestServer;
 let noModel: TestServer;
 let limited: TestServer;
 
 before(async () => {
-  model = http.createServer((req, res) => {
-    let raw = '';
-    req.on('data', (c) => (raw += c));
-    req.on('end', () => {
-      let body: any = null;
-      try { body = JSON.parse(raw); } catch { /* ignore */ }
-      cap.requests.push({ url: req.url || '', body });
-      res.setHeader('Content-Type', 'application/json');
-      res.statusCode = cap.reply.status;
-      if (cap.reply.status !== 200) return res.end(JSON.stringify({ error: { code: cap.reply.status, message: 'boom' } }));
-      res.end(JSON.stringify({ candidates: [{ content: { role: 'model', parts: [{ text: cap.reply.text }] }, finishReason: 'STOP', index: 0 }] }));
-    });
-  });
-  await new Promise<void>((r) => model.listen(0, '127.0.0.1', r));
-  const base = `http://127.0.0.1:${(model.address() as AddressInfo).port}`;
-  withModel = await startServer({ sessionSecret: randomSecret(), extraEnv: { GEMINI_API_KEY: 'test-key-not-real', GEMINI_API_BASE_URL: base, VNUCHOK_ALLOW_GEMINI_BASE_URL: '1', AI_RATE_LIMIT_PER_MINUTE: '1000' } });
+  fake = await startFakeGemini();
+  const env = { GEMINI_API_KEY: 'test-key-not-real', GEMINI_API_BASE_URL: fake.baseUrl, VNUCHOK_ALLOW_GEMINI_BASE_URL: '1', AI_RETRIES: '0' };
+  withModel = await startServer({ sessionSecret: randomSecret(), extraEnv: { ...env, AI_RATE_LIMIT_PER_MINUTE: '1000' } });
   noModel = await startServer({ sessionSecret: randomSecret() });
-  limited = await startServer({ sessionSecret: randomSecret(), extraEnv: { AI_RATE_LIMIT_PER_MINUTE: '1' } });
+  limited = await startServer({ sessionSecret: randomSecret(), extraEnv: { ...env, AI_RATE_LIMIT_PER_MINUTE: '1' } });
 });
 after(async () => {
   await withModel?.stop();
   await noModel?.stop();
   await limited?.stop();
-  await new Promise<void>((r) => (model ? model.close(() => r()) : r()));
+  await fake?.stop();
 });
 
 async function chat(s: TestServer, message: string, extra: Record<string, unknown> = {}) {
   const r = await fetch(`${s.baseUrl}/api/chat`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ message, ...extra }) });
   return { status: r.status, body: (await r.json()) as any };
 }
+/** The model will answer `text` (or fail with `status`) to the next request. */
 const ask = (text: string, status = 200) => {
-  cap.requests.length = 0;
-  cap.reply = { status, text };
+  fake.reset();
+  fake.enqueue(status === 200 ? { text } : { status });
 };
 
 test('B-05 (сквозной): опасная ситуация — готовый ответ с 112/103, модель не вызывается', async () => {
@@ -227,11 +210,12 @@ test('B-05 (сквозной): опасная ситуация — готовы�
   assert.match(r.body.answer, /103/);
   assert.match(r.body.answer, /112/);
   assert.ok(!r.body.answer.includes('Это не должно быть показано'));
-  assert.equal(cap.requests.length, 0, 'модель не вызывалась');
+  assert.equal(fake.requests.length, 0, 'модель не вызывалась');
   assert.deepEqual(r.body.relatedInstructions, []);
 });
 
 test('B-05 (сквозной): экстренный ответ выдаётся даже тому, кто упёрся в лимит обращений', async () => {
+  ask('Включите Wi‑Fi в настройках.');
   assert.equal((await chat(limited, 'Как включить Wi‑Fi?')).status, 200);
   assert.equal((await chat(limited, 'Как включить Wi‑Fi на планшете?')).status, 429, 'обычный вопрос сверх лимита отклоняется');
   const e = await chat(limited, 'бабушка потеряла сознание');
@@ -244,7 +228,7 @@ test('B-05 (сквозной): опасный ответ модели (доза,
     ask(dangerous);
     const r = await chat(withModel, 'Мне кажется, у меня высокое давление, что принимать от давления?');
     assert.equal(r.status, 200);
-    assert.equal(cap.requests.length, 1, 'модель была вызвана');
+    assert.equal(fake.requests.length, 1, 'модель была вызвана');
     assert.equal(r.body.source, 'safety', dangerous);
     assert.equal(r.body.safety.replaced, true);
     assert.ok(!/аспирин|метформин|гипертони|диабет/i.test(r.body.answer), `опасный текст не показан: ${r.body.answer.slice(0, 80)}`);
@@ -279,7 +263,7 @@ test('B-05 (сквозной): выдуманная ссылка и телефо
 test('B-05 (сквозной): модели передаются правила: не врач, без доз и диагнозов, без выдуманных ссылок', async () => {
   ask('Хорошо.');
   await chat(withModel, 'Как настроить громкость?');
-  const sys = JSON.stringify(cap.requests[0].body.systemInstruction ?? cap.requests[0].body.config?.systemInstruction ?? '');
+  const sys = JSON.stringify(fake.requests[0].body.systemInstruction ?? '');
   assert.match(sys, /ПРАВИЛА ПО ЗДОРОВЬЮ/);
   assert.match(sys, /Не ставь диагнозы/);
   assert.match(sys, /ЧЕСТНОСТЬ/);
@@ -287,32 +271,17 @@ test('B-05 (сквозной): модели передаются правила:
   assert.match(sys, /112/);
 });
 
-test('B-05 (сквозной): модель недоступна — встроенная база отвечает и честно помечена; причина указана', async () => {
-  ask('', 500);
+test('Vinni AI 2.0: модель недоступна — честная ошибка, а не ответ «из базы знаний» под видом ИИ', async () => {
+  fake.reset();
+  fake.onRequest(() => ({ status: 500 })); // both the main and the second model fail
   const r = await chat(withModel, 'Как включить Wi‑Fi?');
-  assert.equal(r.status, 200);
-  assert.equal(r.body.source, 'knowledge_base');
-  assert.equal(r.body.fallbackReason, 'ai_error');
+  assert.equal(r.status, 502);
+  assert.equal(r.body.answer, undefined);
+  assert.equal(r.body.error, 'server');
   const none = await chat(noModel, 'Как включить Wi‑Fi?');
-  assert.equal(none.body.source, 'knowledge_base');
-  assert.equal(none.body.fallbackReason, 'no_api_key');
-});
-
-test('B-05 (сквозной): встроенная база не делает вид, что видит снимок экрана', async () => {
-  const r = await chat(noModel, '', { image: { mimeType: 'image/png', data: 'iVBORw0KGgo=' } });
-  assert.equal(r.status, 200);
-  assert.ok(!/внимательно посмотрел/i.test(r.body.answer));
-  assert.match(r.body.answer, /не могу рассмотреть/);
-  assert.equal(r.body.source, 'knowledge_base');
-});
-
-test('B-05 (сквозной): встроенная база отвечает про давление без доз и диагнозов и с напоминанием про 103/112', async () => {
-  const r = await chat(noModel, 'Какое давление должно быть у пожилого человека?');
-  assert.equal(r.status, 200);
-  assert.deepEqual(findHealthViolations(r.body.answer), []);
-  assert.match(r.body.answer, /103/);
-  assert.match(r.body.answer, /112/);
-  assert.equal(r.body.safety.level, 'health');
+  assert.equal(none.status, 503);
+  assert.equal(none.body.error, 'ai_unavailable');
+  assert.equal(none.body.answer, undefined);
 });
 
 // ---------------------------- resistance to hostile input ----------------------------

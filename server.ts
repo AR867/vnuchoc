@@ -5,7 +5,6 @@ import fs from 'fs';
 import path from 'path';
 import crypto from 'crypto';
 import dotenv from 'dotenv';
-import { GoogleGenAI, ThinkingLevel } from '@google/genai';
 import { fileURLToPath } from 'url';
 import {
   generateBase32Secret,
@@ -14,15 +13,9 @@ import {
   generateBackupCodes,
   buildOtpAuthUri,
 } from './src/utils/twoFactor.ts';
-import {
-  findRelevantKnowledge,
-  generateSmartVinniAnswer,
-} from './src/utils/vinniBrain.ts';
-import {
-  getVinniSystemInstructionForMode,
-  formatVinniAnswerByDetailMode,
-  type VinniDetailMode,
-} from './src/utils/ecosystem6.ts';
+import { createAssistant } from './server/ai/index.ts';
+import { mountAiRoutes } from './server/ai/routes.ts';
+import { knowledgeFor, scamHints } from './server/ai/services.ts';
 import {
   RUSSIAN_CITIES_COORDS,
   interpretWmoWeatherCode,
@@ -60,8 +53,6 @@ import { FAMILY_INVITE_TTL_MS } from './server/storage/types.ts';
 import { livezBody, readyzResult, publicHealthResult } from './server/health.ts';
 import { parseTrustProxyHops } from './server/proxyConfig.ts';
 import { buildCsp, inlineScriptHashes } from './server/securityHeaders.ts';
-import { detectEmergency, emergencyReply, guardAnswer, boundHistory, HEALTH_POLICY_PROMPT, GENERAL_HONESTY_PROMPT } from './server/assistantSafety.ts';
-import { looksLikeHealthQuestion } from './src/utils/healthSafety.ts';
 import { CACHE_TTL_MS, makeFetchText, newsSourcesFromEnv, refreshNews, toApiResponse, type NewsCache } from './server/news.ts';
 import { HEALTH_DIARY_CONSENT_VERSION } from './src/utils/healthDiary.ts';
 import { isDemoRecordId } from './src/utils/healthDiaryStorage.ts';
@@ -507,23 +498,9 @@ async function listSuggestionsOrDefaults(): Promise<StoredSuggestion[]> {
   return items.length > 0 ? items : [...DEFAULT_SUGGESTIONS].sort((a, b) => b.createdAt - a.createdAt);
 }
 
-// ----------------- Real Gemini AI Vinni Setup -----------------
-function getGeminiClient(): GoogleGenAI | null {
-  const apiKey = process.env.GEMINI_API_KEY;
-  if (!apiKey) return null;
-  return new GoogleGenAI({
-    apiKey,
-    httpOptions: {
-      // GEMINI_API_BASE_URL: a staging / test double of the model endpoint. Never set it in production.
-      ...(process.env.GEMINI_API_BASE_URL ? { baseUrl: process.env.GEMINI_API_BASE_URL } : {}),
-      headers: {
-        'User-Agent': 'aistudio-build',
-      },
-    },
-  });
-}
-
-import { buildGeminiContents, classifyGeminiError, AiBudgetLimiter } from './src/utils/geminiChat.ts';
+// ----------------- Vinni AI 2.0 (server/ai) -----------------
+// Daily/minute request limits per person or address (the token budgets live in server/ai/usage.ts).
+import { AiBudgetLimiter } from './src/utils/geminiChat.ts';
 
 const aiBudgetLimiter = new AiBudgetLimiter({
   rateLimitPerMinute: parseInt(process.env.AI_RATE_LIMIT_PER_MINUTE || '30', 10) || 30,
@@ -531,26 +508,6 @@ const aiBudgetLimiter = new AiBudgetLimiter({
   dailyGlobalBudget: parseInt(process.env.AI_DAILY_GLOBAL_BUDGET || '2000', 10) || 2000,
   maxOutputTokens: parseInt(process.env.AI_MAX_OUTPUT_TOKENS || '1200', 10) || 1200,
 });
-
-const VINNI_SYSTEM_PROMPT = `Ты — Винни, доброжелательный цифровой помощник сервиса «Внучок» (слоган: «Внучок — всегда рядом 💙»).
-Твоя задача — терпеливо, тепло и понятно помогать людям старшего поколения (бабушкам, дедушкам, родителям) и их родственникам разбираться в смартфонах, компьютерах, Госуслугах, приложениях и цифровой безопасности.
-
-ПРАВИЛА ОБЩЕНИЯ:
-1. Пиши по-русски, спокойно, уважительно и по-доброму (на "вы" с маленькой буквы или нейтрально-уважительно).
-2. Объясняй сложные вещи простыми словами без заумных терминов. Если термин необходим (например, "браузер", "логин", "приложение"), сразу кратко поясни его значение бытовым языком.
-3. Разбивай инструкции на четкие нумерованные шаги (Шаг 1, Шаг 2...).
-4. Если пользователь сообщает о подозрительном звонке, сообщении или просьбе перевести деньги — СРАЗУ и КАТЕГОРИЧЕСКИ предупреди о мошенничестве: "Никому не называйте коды из СМС, пароли и данные карты! Положите трубку!" Не делай пользователя виноватым.
-5. Если пользователь прислал СКРИНШОТ или фото экрана («Покажи, что у тебя на экране»):
-   - Сначала проверь, нет ли на снимке признаков обмана (поддельное уведомление банка, просьба ввести код из СМС, выигрыш лотереи, угроза блокировки, подозрительный адрес сайта). Если есть опасность — напиши об этом в первой строке крупно и понятно!
-   - Затем простыми словами объясни, что именно сейчас открыто на экране, что означают надписи и на какую кнопку нужно (или не нужно) нажимать дальше по шагам.
-6. НИКОГДА не проси у пользователя пароли, коды из СМС, PIN-коды, полные номера банковских карт или паспортные данные.
-7. В экстренных случаях (угроза жизни, пожар, сильное недомогание, преступление) советуй немедленно звонить в экстренные службы: 112 (единый номер), 103 (скорая помощь), 102 (полиция).
-8. Если информации недостаточно, задай один понятный уточняющий вопрос. Не перегружай текстом.
-9. Не выдавай себя за живого человека или настоящего родственника пользователя — ты добрый робот-помощник Винни.
-
-${HEALTH_POLICY_PROMPT}
-
-${GENERAL_HONESTY_PROMPT}`;
 
 // ----------------- API Endpoints -----------------
 
@@ -647,176 +604,6 @@ app.get('/api/feedback/stats', ah(async (_req: Request, res: Response) => {
   return res.json(await store.feedbackStats());
 }));
 
-// AI Chat endpoint (supports text + optional screenshot image for "Покажи, что у тебя на экране")
-app.post('/api/chat', async (req: Request, res: Response) => {
-  const clientIp = req.ip || req.socket.remoteAddress || 'unknown';
-
-  // Server-side safety (audit B-05): a message that describes a danger happening NOW gets a fixed answer with
-  // 112/103 at once — no model, no budget, and not even the rate limit may stand in the way of it.
-  const emergency = detectEmergency(typeof req.body?.message === 'string' ? sanitizeText(req.body.message, 2600) : '');
-  if (emergency) {
-    const fixed = emergencyReply(emergency);
-    console.info(`[safety] экстренный ответ без обращения к модели (${emergency})`);
-    return res.json({
-      answer: fixed.answer,
-      relatedInstructions: [],
-      quickPhones: fixed.quickPhones,
-      followUpQuestions: [],
-      source: 'safety',
-      safety: { level: 'emergency', kind: emergency },
-    });
-  }
-
-  const allowance = aiBudgetLimiter.checkRequest(clientIp);
-  if (!allowance.allowed) {
-    return res.status(429).json({
-      error: 'rate_limited',
-      message: 'Слишком много обращений за минуту. Пожалуйста, подождите немного перед следующим вопросом.',
-    });
-  }
-
-  const { message, history, image, detailMode } = req.body || {};
-  const validModes: VinniDetailMode[] = ['simple', 'step_by_step', 'brief', 'detailed'];
-  const selectedMode: VinniDetailMode = validModes.includes(detailMode) ? detailMode : 'step_by_step';
-  const modePromptModifier = getVinniSystemInstructionForMode(selectedMode);
-
-  const hasImage = Boolean(image && typeof image.data === 'string' && image.data.trim().length > 0);
-  if (hasImage && image.data.length > 6_000_000) {
-    return res.status(400).json({
-      error: 'image_too_large',
-      message: 'Снимок экрана слишком большой (максимум 4 МБ). Пожалуйста, выберите изображение меньшего размера.',
-    });
-  }
-
-  const cleanedInput = typeof message === 'string' ? sanitizeText(message, 2600) : '';
-  const rawMessage =
-    cleanedInput
-      ? cleanedInput
-      : hasImage
-        ? 'Пожалуйста, посмотри на этот снимок экрана и объясни простыми словами, что здесь написано, безопасно ли это и что мне нажать дальше по шагам.'
-        : '';
-
-  if (!rawMessage) {
-    return res.status(400).json({ error: 'empty', message: 'Вопрос не может быть пустым.' });
-  }
-
-  if (rawMessage.length > 2500) {
-    return res.status(400).json({
-      error: 'too_long',
-      message: 'Сообщение слишком длинное (максимум 2500 знаков). Пожалуйста, задайте вопрос короче.',
-    });
-  }
-
-  // Retrieve verified knowledge base context (Russian service guides, scam schemes, emergency phones)
-  const knowledge = findRelevantKnowledge(rawMessage);
-  const relatedInstructions = knowledge.matchedInstructions.map((inst) => ({
-    id: inst.id,
-    title: inst.title,
-    serviceName: inst.serviceName || inst.category,
-    icon: inst.icon || '📘',
-  }));
-
-  // A health question — by this message or by the last turns of the conversation — gets the strict policy and a checked
-  // answer; every answer (cloud or built-in) passes through the same guard before it leaves the server.
-  // The conversation comes from the client (body limit 8 MB): bound what the safety checks have to read.
-  const historyTurns = boundHistory(history);
-  const recentUserText = historyTurns.map((t) => String(t?.content ?? '')).join('\n');
-  const isHealth = looksLikeHealthQuestion(rawMessage) || historyTurns.filter((t) => t?.role === 'user').slice(-2).some((t) => looksLikeHealthQuestion(String(t?.content ?? '')));
-  const finish = (
-    payload: { answer: string; relatedInstructions: unknown; quickPhones: unknown; followUpQuestions: unknown; source: 'gemini' | 'knowledge_base' },
-    known: string,
-    fallbackReason?: 'no_api_key' | 'daily_budget' | 'ai_error' | 'empty_ai_reply'
-  ) => {
-    const g = guardAnswer(payload.answer, { isHealth, known });
-    if (g.replaced || g.linksRemoved || g.phonesRemoved) {
-      console.info(`[safety] ответ изменён: заменён=${g.replaced} нарушения=${g.violations.join(',') || '-'} ссылок убрано=${g.linksRemoved} номеров убрано=${g.phonesRemoved}`);
-    }
-    return res.json({
-      ...payload,
-      answer: g.answer,
-      quickPhones: g.quickPhones ?? payload.quickPhones,
-      relatedInstructions: g.replaced ? [] : payload.relatedInstructions,
-      followUpQuestions: g.replaced ? [] : payload.followUpQuestions,
-      source: g.replaced ? 'safety' : payload.source,
-      ...(fallbackReason ? { fallbackReason } : {}),
-      ...(isHealth ? { safety: { level: 'health', replaced: g.replaced } } : {}),
-    });
-  };
-  const answerLocally = (reason: 'no_api_key' | 'daily_budget' | 'ai_error' | 'empty_ai_reply') => {
-    const localResult = generateSmartVinniAnswer(rawMessage, history, hasImage);
-    const answer = formatVinniAnswerByDetailMode(localResult.answer, selectedMode);
-    // The built-in engine's own texts are verified content: its links and numbers are kept, its health wording is checked.
-    return finish({ ...localResult, answer }, answer, reason);
-  };
-
-  const ai = getGeminiClient();
-  if (!ai || !allowance.useCloud) {
-    if (!allowance.useCloud) {
-      console.info(`[Gemini AI] Daily cloud budget cap reached (${allowance.reason}), answering via local Vinni Knowledge Engine`);
-    } else {
-      console.info('[Gemini AI] No API key configured, answering with verified local Vinni Brain');
-    }
-    return answerLocally(!allowance.useCloud ? 'daily_budget' : 'no_api_key');
-  }
-
-  const enrichedSystemInstruction = knowledge.ragContextText
-    ? `${VINNI_SYSTEM_PROMPT}\n\n${modePromptModifier}\n\n${knowledge.ragContextText}`
-    : `${VINNI_SYSTEM_PROMPT}\n\n${modePromptModifier}`;
-  const maxOutputTokens = aiBudgetLimiter.getStats().maxOutputTokens;
-
-  try {
-    const contents = buildGeminiContents(rawMessage, history, hasImage ? image : null);
-    aiBudgetLimiter.recordCloudCall(clientIp);
-
-    console.info(
-      `[Gemini AI] Requesting response with model gemini-3.8-flash (mode: ${selectedMode}, turns: ${contents.length}, hasImage: ${hasImage}, ragMatches: ${relatedInstructions.length})`
-    );
-
-    let replyText = '';
-    try {
-      const response = await ai.models.generateContent({
-        model: 'gemini-3.8-flash',
-        contents,
-        config: {
-          systemInstruction: enrichedSystemInstruction,
-          maxOutputTokens,
-          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-        },
-      });
-      replyText = (response.text || '').trim();
-    } catch (primaryErr: any) {
-      console.warn('[Gemini AI] Primary model gemini-3.8-flash failed, trying gemini-3.1-flash-lite:', primaryErr?.message);
-      const fallbackResponse = await ai.models.generateContent({
-        model: 'gemini-3.1-flash-lite',
-        contents,
-        config: {
-          systemInstruction: enrichedSystemInstruction,
-          temperature: 0.35,
-          maxOutputTokens,
-        },
-      });
-      replyText = (fallbackResponse.text || '').trim();
-    }
-
-    if (!replyText) return answerLocally('empty_ai_reply');
-
-    // Links and numbers may only come from the question, the conversation or the verified knowledge given to the model.
-    return finish(
-      {
-        answer: replyText,
-        relatedInstructions,
-        quickPhones: knowledge.quickPhones,
-        followUpQuestions: knowledge.followUpQuestions,
-        source: 'gemini',
-      },
-      `${rawMessage}\n${recentUserText}\n${knowledge.ragContextText}\n${JSON.stringify(knowledge.quickPhones)}`
-    );
-  } catch (err: any) {
-    console.warn('[Gemini AI] Cloud models unavailable, answering via Vinni Knowledge Engine:', err?.message);
-    return answerLocally('ai_error');
-  }
-});
-
 // ----------------- News (real feeds only; see server/news.ts) -----------------
 // There is no built-in «fallback» news: when no feed can be read the API answers with an empty list and an
 // honest message. The feed list can be overridden with NEWS_FEEDS_JSON (staging, tests).
@@ -853,6 +640,41 @@ app.get('/api/news', async (_req: Request, res: Response) => {
     }
   }
   return res.json(toApiResponse(newsCache, Date.now()));
+});
+
+// ----------------- Vinni AI 2.0: routes (server/ai) -----------------
+// The provider key, models and limits are read on the server only. Nothing here reaches a browser.
+const assistant = createAssistant({
+  sessionSecret: SESSION_SECRET,
+  log: (l) => console.info(`[ai] ${JSON.stringify(l)}`),
+  services: {
+    findNews: (topic) => {
+      const t = topic.toLowerCase().replace(/ё/g, 'е').trim();
+      return newsCache.items
+        .filter((n) => !t || `${n.title} ${n.desc}`.toLowerCase().replace(/ё/g, 'е').includes(t))
+        .slice(0, 8)
+        .map((n) => ({ title: n.title, source: n.src, url: n.url, publishedAt: n.date }));
+    },
+  },
+});
+mountAiRoutes({
+  app,
+  cfg: assistant.cfg,
+  provider: assistant.provider,
+  registry: assistant.registry,
+  usage: assistant.usage,
+  getUserId: async (req) => (await getSessionUser(req))?.id ?? null,
+  clientIp: clientIpOf,
+  sanitize: sanitizeText,
+  knowledge: knowledgeFor,
+  checkRate: (key) => {
+    const a = aiBudgetLimiter.checkRequest(key);
+    return { allowed: a.allowed, budgetExhausted: a.allowed && !a.useCloud };
+  },
+  recordCall: (key) => aiBudgetLimiter.recordCloudCall(key),
+  rateLimit: checkRateLimit,
+  scamHints,
+  log: (l) => console.info(`[ai] ${JSON.stringify(l)}`),
 });
 
 // ----------------- Real Authentication API -----------------
@@ -2666,6 +2488,14 @@ async function startServer() {
 
   // Global error handler (prevents leaking stack traces)
   app.use((err: Error, req: Request, res: Response, _next: NextFunction) => {
+    // A request the person's browser got wrong (broken JSON, body too large) is a 4xx, not a server failure.
+    const clientStatus = Number((err as any)?.status ?? (err as any)?.statusCode);
+    if (clientStatus >= 400 && clientStatus < 500 && req.path.startsWith('/api')) {
+      return res.status(clientStatus).json({
+        error: clientStatus === 413 ? 'payload_too_large' : 'bad_request',
+        message: clientStatus === 413 ? 'Слишком большой запрос. Выберите файл или текст поменьше.' : 'Не удалось прочитать запрос.',
+      });
+    }
     console.error('Unhandled server error:', err?.message || err);
     if (req.path.startsWith('/api')) {
       return res.status(500).json({
