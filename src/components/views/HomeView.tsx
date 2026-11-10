@@ -115,16 +115,8 @@ export const HomeView: React.FC<HomeViewProps> = ({
   const [bubbleText, setBubbleText] = useState(visitGreeting.bubbleText);
   // Only a REAL reminder from the planner is shown; with none saved the card says so (no invented sample).
   const [nextReminder, setNextReminder] = useState<{ title: string; time: string } | null>(null);
-  const [featuredNews, setFeaturedNews] = useState<NewsItem>({
-    id: 'home-news-1',
-    title: 'Госуслуги: новые возможности для пенсионеров',
-    src: 'ТАСС',
-    date: '24 апреля 2025',
-    timestamp: Date.now(),
-    cat: 'Общество',
-    desc: 'На портале Госуслуг появились новые пошаговые сервисы для оформления справок и льгот без личного визита.',
-    url: 'https://www.gosuslugi.ru',
-  });
+  // Only a REAL news item is shown; until one loads (or if loading fails) the card says so — no invented sample.
+  const [featuredNews, setFeaturedNews] = useState<NewsItem | null>(null);
 
   const todayFormattedRu = useMemo(() => {
     try {
@@ -600,39 +592,45 @@ export const HomeView: React.FC<HomeViewProps> = ({
           </button>
         </div>
 
-        <button
-          type="button"
-          onClick={() => {
-            playClickSound();
-            onNavigate('news');
-          }}
-          className="w-full p-3 sm:p-4 rounded-2xl bg-[#F4F8FD] dark:bg-[#10254F]/80 hover:bg-sky-50 dark:hover:bg-[#153166] border border-sky-200/80 dark:border-sky-800/70 flex items-center justify-between gap-3 sm:gap-4 text-left transition-all active:scale-[0.99] cursor-pointer group"
-        >
-          {/* Left Visual Thumbnail */}
-          <div className="w-24 h-18 sm:w-32 sm:h-22 rounded-2xl bg-gradient-to-br from-[#06132E] via-[#0284C7] to-[#38BDF8] p-2 flex flex-col items-center justify-center text-white shrink-0 shadow-sm border border-sky-300/40">
-            <span className="text-[10px] font-black uppercase tracking-wider px-2 py-0.5 rounded-md bg-white/20 text-white">
-              {featuredNews.src || 'ГОСУСЛУГИ'}
-            </span>
-            <span className="text-xs font-extrabold text-sky-100 mt-1 text-center leading-tight line-clamp-1">
-              {featuredNews.cat || 'Общество'}
-            </span>
-          </div>
-
-          {/* Center Headline & Date */}
-          <div className="flex-1 min-w-0 space-y-1">
-            <div className="font-black text-sm sm:text-base text-[#081A3E] dark:text-white leading-snug line-clamp-2 group-hover:text-blue-700 dark:group-hover:text-sky-300 transition-colors">
-              {featuredNews.title}
+        {featuredNews ? (
+          <button
+            type="button"
+            onClick={() => {
+              playClickSound();
+              onNavigate('news');
+            }}
+            className="w-full p-3 sm:p-4 rounded-2xl bg-[#F4F8FD] dark:bg-[#10254F]/80 hover:bg-sky-50 dark:hover:bg-[#153166] border border-sky-200/80 dark:border-sky-800/70 flex items-center justify-between gap-3 sm:gap-4 text-left transition-all active:scale-[0.99] cursor-pointer group"
+          >
+            {/* Left Visual Thumbnail */}
+            <div className="w-24 h-18 sm:w-32 sm:h-22 rounded-2xl bg-gradient-to-br from-[#06132E] via-[#0284C7] to-[#38BDF8] p-2 flex flex-col items-center justify-center text-white shrink-0 shadow-sm border border-sky-300/40">
+              <span className="text-[10px] font-black uppercase tracking-wider px-2 py-0.5 rounded-md bg-white/20 text-white">
+                {featuredNews.src || 'ГОСУСЛУГИ'}
+              </span>
+              <span className="text-xs font-extrabold text-sky-100 mt-1 text-center leading-tight line-clamp-1">
+                {featuredNews.cat || 'Общество'}
+              </span>
             </div>
-            <div className="text-xs font-bold text-slate-500 dark:text-sky-300/80">
-              {featuredNews.date} • {featuredNews.src}
-            </div>
-          </div>
 
-          {/* Right Circular Arrow */}
-          <span className="w-9 h-9 rounded-full bg-sky-100 dark:bg-sky-900/80 text-blue-700 dark:text-sky-300 flex items-center justify-center shrink-0 group-hover:translate-x-0.5 transition-transform">
-            <ArrowRight className="w-4 h-4" />
-          </span>
-        </button>
+            {/* Center Headline & Date */}
+            <div className="flex-1 min-w-0 space-y-1">
+              <div className="font-black text-sm sm:text-base text-[#081A3E] dark:text-white leading-snug line-clamp-2 group-hover:text-blue-700 dark:group-hover:text-sky-300 transition-colors">
+                {featuredNews.title}
+              </div>
+              <div className="text-xs font-bold text-slate-500 dark:text-sky-300/80">
+                {featuredNews.date} • {featuredNews.src}
+              </div>
+            </div>
+
+            {/* Right Circular Arrow */}
+            <span className="w-9 h-9 rounded-full bg-sky-100 dark:bg-sky-900/80 text-blue-700 dark:text-sky-300 flex items-center justify-center shrink-0 group-hover:translate-x-0.5 transition-transform">
+              <ArrowRight className="w-4 h-4" />
+            </span>
+          </button>
+        ) : (
+          <p className="rounded-2xl bg-sky-50 p-4 text-base leading-relaxed text-slate-800 dark:bg-slate-800 dark:text-slate-100">
+            Свежие новости пока не загрузились. Откройте раздел «Новости» или попробуйте позже.
+          </p>
+        )}
       </section>
 
       {/* ===================================================================== */}

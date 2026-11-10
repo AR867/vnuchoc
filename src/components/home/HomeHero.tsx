@@ -2,7 +2,7 @@
  * Home · first screen. One calm picture: a greeting, the 3D Vinnie, one big «Спросить Винни» button and
  * three more big ways in. Everything is in rem (follows the text-size setting) and reachable in 1–2 taps.
  */
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { BookOpen, MessageSquare, Phone, Users, Siren, Accessibility, Sparkles, Smile, Globe2 } from 'lucide-react';
 import { Vinnie3D } from '../../vinnie3d/Vinnie3D';
 import { VinniMascot } from '../VinniMascot';
@@ -22,6 +22,8 @@ export interface HomeHeroProps {
   onActivateExtra?: () => void;
 }
 
+const GREETED_KEY = 'vnuchok_vinnie_greeted_user_v1';
+
 const greetingWord = (hour: number): string => (hour < 5 ? 'Доброй ночи' : hour < 12 ? 'Доброе утро' : hour < 18 ? 'Добрый день' : 'Добрый вечер');
 
 function useWideScreen(): boolean {
@@ -39,12 +41,18 @@ export const HomeHero: React.FC<HomeHeroProps> = ({ userName, supportText, playG
   const wide = useWideScreen();
   const [hintOpen, setHintOpen] = useState(false);
   const [reaction, setReaction] = useState<{ type: 'greeting'; nonce: number } | null>(playGreeting ? { type: 'greeting', nonce: 1 } : null);
-  const hadUser = useRef(Boolean(userName));
 
-  // Signing in while the home screen is open: Vinnie greets the person.
+  // Vinnie greets a person once per browser session, when they appear on the home screen signed in
+  // (right after signing in, or on returning later in the same session after a reload).
   useEffect(() => {
-    if (userName && !hadUser.current) setReaction((r) => ({ type: 'greeting', nonce: (r?.nonce ?? 0) + 1 }));
-    hadUser.current = Boolean(userName);
+    if (!userName) return;
+    try {
+      if (sessionStorage.getItem(GREETED_KEY) === userName) return;
+      sessionStorage.setItem(GREETED_KEY, userName);
+    } catch {
+      /* private mode: greet anyway */
+    }
+    setReaction((r) => ({ type: 'greeting', nonce: (r?.nonce ?? 0) + 1 }));
   }, [userName]);
 
   const go = (view: ViewType) => {

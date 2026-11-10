@@ -10,7 +10,7 @@ import fs from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import path from 'node:path';
-import { startServer, randomSecret, type TestServer } from '../security/harness.ts';
+import { startServer, randomSecret, testName, type TestServer } from '../security/harness.ts';
 
 const REPO_ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..', '..');
 const require_ = createRequire(import.meta.url);
@@ -418,6 +418,7 @@ test('главная честна: нет вымышленного напоми�
     await page.goto(`${server.baseUrl}/`, { waitUntil: 'networkidle' });
     const body = await page.locator('body').innerText();
     assert.doesNotMatch(body, /Позвонить дочери/, 'вшитая заглушка-напоминание убрана');
+    assert.doesNotMatch(body, /24 апреля 2025/, 'вшитая «новость» от 24 апреля 2025 убрана');
     assert.match(body, /Напоминаний пока нет/);
     assert.match(body, /Вы пока не вошли/);
     assert.equal(await page.getByRole('heading', { level: 1 }).count(), 1, 'один заголовок первого уровня');
@@ -451,6 +452,127 @@ test('доступность (axe-core, WCAG 2.x A/AA): в новых блока
     assert.deepEqual(home.filter((v: any) => v.impact === 'serious' || v.impact === 'critical'), [], `главная: ${JSON.stringify(home)}`);
     const chat = await run('/?view=chat', ['[data-testid="assistant-notices"]']);
     assert.deepEqual(chat.filter((v: any) => v.impact === 'serious' || v.impact === 'critical'), [], `помощник: ${JSON.stringify(chat)}`);
+  } finally {
+    await ctx.close();
+  }
+});
+
+// ------------------------------------------------------------------------------------------------ performance
+
+test('производительность: частота кадров ограничена; вне экрана и при «меньше анимации» кадры не рисуются', { ...T, skip }, async () => {
+  const countClears = () => {
+    const proto = WebGL2RenderingContext.prototype;
+    const orig = proto.clear;
+    (window as any).__clears = 0;
+    proto.clear = function (this: WebGL2RenderingContext, ...a: [number]) {
+      (window as any).__clears++;
+      return orig.apply(this, a);
+    };
+  };
+  const fpsOver = async (page: any, ms: number) => {
+    const c0 = await page.evaluate(() => (window as any).__clears as number);
+    await page.waitForTimeout(ms);
+    const c1 = await page.evaluate(() => (window as any).__clears as number);
+    return (c1 - c0) / (ms / 1000);
+  };
+
+  const { ctx, page, errors } = await newPage({}, countClears);
+  try {
+    await page.goto(`${server.baseUrl}/`, { waitUntil: 'networkidle' });
+    await waitRender(page, 'webgl');
+    await page.waitForTimeout(800);
+    const cap = (await attr(page, 'quality')) === 'low' ? 30 : 45;
+    const fps = await fpsOver(page, 2000);
+    assert.ok(fps > 3, `рендер жив: ${fps.toFixed(1)} кадров/с`);
+    assert.ok(fps <= cap * 1.15, `частота ограничена ${cap} кадр/с, измерено ${fps.toFixed(1)}`);
+
+    // Vinnie scrolled out of view → the loop stops
+    await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+    await page.waitForTimeout(700);
+    const hidden = await page.evaluate(() => {
+      const r = (document.querySelector('[data-vinnie-render]') as HTMLElement).getBoundingClientRect();
+      return r.bottom < 0 || r.top > window.innerHeight;
+    });
+    assert.ok(hidden, 'тест: Винни действительно вне экрана');
+    const offscreen = await fpsOver(page, 1500);
+    assert.ok(offscreen < 1, `вне экрана кадры не рисуются: ${offscreen.toFixed(1)} кадров/с`);
+    assert.deepEqual(errors, []);
+  } finally {
+    await ctx.close();
+  }
+
+  const still = await newPage({ reducedMotion: 'reduce' }, countClears);
+  try {
+    await still.page.goto(`${server.baseUrl}/`, { waitUntil: 'networkidle' });
+    await waitRender(still.page, 'webgl');
+    await still.page.waitForTimeout(1500);
+    const f = await fpsOver(still.page, 1500);
+    assert.ok(f < 1, `в режиме «меньше анимации» постоянного цикла нет: ${f.toFixed(1)} кадров/с`);
+  } finally {
+    await still.ctx.close();
+  }
+});
+
+// ------------------------------------------------------------------------------------------------ the whole app still works
+
+const ALL_VIEWS = ['home', 'chat', 'instructions', 'videos', 'scam', 'scenarios', 'social', 'health', 'news', 'phones', 'svo', 'favorites', 'history', 'settings', 'auth', 'profile', 'family', 'feedback', 'admin_status', 'contacts', 'privacy'];
+
+test('все разделы приложения открываются без ошибок в консоли', { ...T, skip }, async () => {
+  const { ctx, page, errors } = await newPage();
+  try {
+    const bad: string[] = [];
+    for (const v of ALL_VIEWS) {
+      const before = errors.length;
+      await page.goto(`${server.baseUrl}/?view=${v}`, { waitUntil: 'networkidle' });
+      await page.waitForTimeout(250);
+      const len = (await page.locator('body').innerText()).length;
+      if (len < 60) bad.push(`${v}: пустая страница (${len} знаков)`);
+      if (errors.length > before) bad.push(`${v}: ${errors.slice(before).join(' | ')}`);
+    }
+    assert.deepEqual(bad, [], `проблемы в разделах: ${bad.join(' ;; ')}`);
+  } finally {
+    await ctx.close();
+  }
+});
+
+test('регистрация и вход через интерфейс работают; Винни приветствует вошедшего по имени', { ...T, skip }, async () => {
+  const { ctx, page, errors } = await newPage();
+  const name = testName('Тест Интерфейс');
+  try {
+    // The first-visit greeting plays out (and is spent) BEFORE signing in, so the greeting seen afterwards
+    // can only be the one for the signed-in person.
+    await page.goto(`${server.baseUrl}/`, { waitUntil: 'networkidle' });
+    await waitRender(page, 'webgl');
+    await waitState(page, 'greeting', 4_000);
+    await waitState(page, 'idle', 8_000);
+
+    await page.goto(`${server.baseUrl}/?view=auth`, { waitUntil: 'networkidle' });
+    await page.getByRole('tab', { name: /Создать аккаунт/ }).click();
+    await page.fill('#auth-username-input', name);
+    await page.fill('#auth-password-input', 'ui-e2e-pass-1');
+    await page.locator('form button[type="submit"]').first().click();
+    await page.waitForFunction(() => !location.search.includes('view=auth'), null, { timeout: 15_000 });
+
+    await page.goto(`${server.baseUrl}/`, { waitUntil: 'networkidle' });
+    await waitRender(page, 'webgl');
+    await page.getByRole('heading', { level: 1 }).filter({ hasText: name }).waitFor({ timeout: 10_000 });
+    await waitState(page, 'greeting', 6_000);
+    await page.getByText(`Вы вошли как ${name}`).waitFor({ timeout: 5_000 });
+
+    // sign out (the API call the app's button makes) and come back: the person is a guest again
+    const out = await page.evaluate(async () => (await fetch('/api/auth/logout', { method: 'POST' })).status);
+    assert.equal(out, 200);
+    await page.goto(`${server.baseUrl}/`, { waitUntil: 'networkidle' });
+    await page.getByText('Вы пока не вошли').waitFor({ timeout: 10_000 });
+
+    // sign in again through the form
+    await page.goto(`${server.baseUrl}/?view=auth`, { waitUntil: 'networkidle' });
+    await page.getByRole('tab', { name: /^Войти/ }).click();
+    await page.fill('#auth-username-input', name);
+    await page.fill('#auth-password-input', 'ui-e2e-pass-1');
+    await page.locator('form button[type="submit"]').first().click();
+    await page.waitForFunction(() => !location.search.includes('view=auth'), null, { timeout: 15_000 });
+    assert.deepEqual(errors, []);
   } finally {
     await ctx.close();
   }
