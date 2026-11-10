@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
 import {
   Send,
   Mic,
@@ -23,6 +23,10 @@ import { api } from '../../services/api';
 import { useSettings } from '../../context/SettingsContext';
 import { useAuth } from '../../context/AuthContext';
 import { VinniMascot, VinniFaceIcon } from '../VinniMascot';
+import { Vinnie3D } from '../../vinnie3d/Vinnie3D';
+import { Button, Notice, LoadingDots } from '../ui';
+import { looksLikeHealthQuestion, EMERGENCY_NUMBERS_TEXT } from '../../utils/healthSafety';
+import { useRussianVoiceStatus } from '../../hooks/useRussianVoice';
 import { VinniAnimationState } from '../../utils/vinniAnimationEngine';
 import { buildTelHref } from '../../utils/favoriteContacts';
 import {
@@ -162,6 +166,13 @@ export const ChatView: React.FC<ChatViewProps> = ({
   const cameraInputRef = useRef<HTMLInputElement>(null);
   const recognitionRef = useRef<any>(null);
   const lastQuestionRef = useRef<string>('');
+  const [vinnieReaction, setVinnieReaction] = useState<{ type: 'success' | 'error'; nonce: number } | null>(null);
+  const answeredCountRef = useRef(0);
+  /** set when the server could not answer and the built-in knowledge base answered instead */
+  const [serviceNotice, setServiceNotice] = useState<'server_unavailable' | 'network_error' | null>(null);
+  const voiceStatus = useRussianVoiceStatus();
+  const lastUserText = useMemo(() => [...messages].reverse().find((m) => m.role === 'user')?.text ?? '', [messages]);
+  const healthTopic = looksLikeHealthQuestion(input) || looksLikeHealthQuestion(lastUserText);
   const processedPromptRef = useRef<string>('');
   const voiceAutoSendRef = useRef<boolean>(true);
 
@@ -441,6 +452,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
     setInput('');
     setAttachedImage(null);
     setLoading(true);
+    setServiceNotice(null);
 
     const apiHistory = messages.slice(-8).map((m) => ({
       role: m.role === 'user' ? 'user' : 'assistant',
@@ -464,6 +476,15 @@ export const ChatView: React.FC<ChatViewProps> = ({
     setLoading(false);
 
     if (response.answer) {
+      if (response.degraded) {
+        // The server did not answer: say so (the answer below comes from the built-in knowledge base).
+        setServiceNotice(response.degraded);
+        setVinnieReaction({ type: 'error', nonce: Date.now() });
+      } else {
+        // Joy only for the first answer of a visit; later answers stay calm so Vinnie never distracts.
+        answeredCountRef.current += 1;
+        if (answeredCountRef.current === 1) setVinnieReaction({ type: 'success', nonce: Date.now() });
+      }
       const botMsg: ChatMessage = {
         id: `bot_${Date.now()}`,
         detailMode,
@@ -474,6 +495,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
         relatedInstructions: response.relatedInstructions,
         quickPhones: response.quickPhones,
         followUpQuestions: response.followUpQuestions,
+        source: response.source,
       };
       const updatedMessages = [...nextMessages, botMsg];
       setMessages(updatedMessages);
@@ -518,6 +540,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
         });
       }
     } else {
+      setVinnieReaction({ type: 'error', nonce: Date.now() });
       const errorMsg: ChatMessage = {
         id: `err_${Date.now()}`,
         role: 'bot',
@@ -621,25 +644,33 @@ export const ChatView: React.FC<ChatViewProps> = ({
         />
         <div className="relative z-10 flex flex-col lg:flex-row items-center justify-between gap-5">
           <div className="flex flex-col sm:flex-row items-center gap-4 text-center sm:text-left">
-            <div className="w-28 h-28 rounded-3xl bg-[#040D21]/80 backdrop-blur-md border border-sky-300/40 flex items-center justify-center shrink-0 overflow-hidden shadow-lg">
-              <VinniMascot
-                size="md"
-                sectionContext="chat"
-                showMiniWorld={false}
-                showStatusCard={false}
-                isListening={isListening}
-                isThinking={loading}
-                isSpeakingOverride={isSpeaking}
-                animationState={
-                  isSpeaking
-                    ? 'speaking'
-                    : loading
-                    ? 'thinking'
-                    : isListening
-                    ? 'listening'
-                    : assistantVinniState === 'idle'
-                    ? undefined
-                    : assistantVinniState
+            <div className="flex shrink-0 items-center justify-center rounded-3xl border border-sky-300/30 bg-[#040D21]/60 px-2">
+              <Vinnie3D
+                height={168}
+                mood={isSpeaking ? 'speaking' : loading ? 'thinking' : 'idle'}
+                reaction={vinnieReaction}
+                listenToBus
+                fallback={
+                  <VinniMascot
+                    size="md"
+                    sectionContext="chat"
+                    showMiniWorld={false}
+                    showStatusCard={false}
+                    isListening={isListening}
+                    isThinking={loading}
+                    isSpeakingOverride={isSpeaking}
+                    animationState={
+                      isSpeaking
+                        ? 'speaking'
+                        : loading
+                        ? 'thinking'
+                        : isListening
+                        ? 'listening'
+                        : assistantVinniState === 'idle'
+                        ? undefined
+                        : assistantVinniState
+                    }
+                  />
                 }
               />
             </div>
@@ -1518,6 +1549,11 @@ export const ChatView: React.FC<ChatViewProps> = ({
 
                 {isBot && (
                   <div className="flex flex-wrap items-center gap-2 mt-3 pt-2.5 border-t border-slate-100 dark:border-slate-700/80">
+                    {msg.source === 'knowledge_base' && (
+                      <p className="w-full text-sm font-semibold text-slate-700 dark:text-slate-200">
+                        Ответ из встроенной базы знаний Винни: ИИ при этом не использовался.
+                      </p>
+                    )}
                     <button
                       onClick={() => handleSpeak(msg.id, msg.text)}
                       className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-extrabold transition-colors cursor-pointer ${
@@ -1593,10 +1629,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
               <VinniFaceIcon size={24} />
             </div>
             <div className="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-3xl px-5 py-4 shadow-sm flex items-center gap-2 text-slate-600 dark:text-slate-300 text-sm font-semibold">
-              <span className="w-2 h-2 rounded-full bg-sky-500 animate-bounce" />
-              <span className="w-2 h-2 rounded-full bg-sky-500 animate-bounce [animation-delay:0.2s]" />
-              <span className="w-2 h-2 rounded-full bg-sky-500 animate-bounce [animation-delay:0.4s]" />
-              <span className="ml-1">Винни внимательно изучает вопрос и готовит понятный ответ...</span>
+              <LoadingDots label="Винни внимательно изучает вопрос и готовит понятный ответ..." />
             </div>
           </div>
         )}
@@ -1706,6 +1739,41 @@ export const ChatView: React.FC<ChatViewProps> = ({
           </label>
         </div>
       )}
+
+      {/* Safety reminders: Vinnie is not a doctor; honest note about reading aloud */}
+      <div className="space-y-3" data-testid="assistant-notices">
+        {healthTopic ? (
+          <Notice kind="warning" title="Вопрос о здоровье: Винни не врач">
+            Винни даёт только общие сведения: он не ставит диагнозы и не назначает лечение. Если вам плохо (боль в груди, трудно дышать, сильная слабость, потеря сознания),
+            сразу звоните {EMERGENCY_NUMBERS_TEXT}. По лекарствам и давлению спросите врача.
+          </Notice>
+        ) : (
+          <Notice kind="info" title="Винни не врач">
+            Винни помогает разобраться с телефоном и сервисами. Он не ставит диагнозы и не заменяет врача. При плохом самочувствии звоните 112 или 103.
+          </Notice>
+        )}
+        {serviceNotice && (
+          <Notice
+            kind="error"
+            title="Нет связи с сервером Винни"
+            action={
+              <Button size="md" onClick={() => handleSendMessage(lastQuestionRef.current)} disabled={loading || !lastQuestionRef.current}>
+                Повторить вопрос
+              </Button>
+            }
+          >
+            {serviceNotice === 'network_error' ? 'Не удалось связаться с сервером: проверьте интернет.' : 'Сервер Винни сейчас не отвечает.'} Ответ ниже получен из встроенной
+            базы знаний, он может быть менее точным. Попробуйте ещё раз чуть позже.
+          </Notice>
+        )}
+        {(voiceStatus === 'unsupported' || voiceStatus === 'no-ru-voice') && (
+          <Notice kind="info" title="Озвучивание ответов">
+            {voiceStatus === 'unsupported'
+              ? 'Этот браузер не умеет читать текст вслух. Ответы можно читать на экране.'
+              : 'На этом устройстве не найден русский голос, поэтому чтение вслух может не работать или звучать неправильно. Ответы можно читать на экране.'}
+          </Notice>
+        )}
+      </div>
 
       {/* Large Senior-Friendly Question Input Window */}
       <form

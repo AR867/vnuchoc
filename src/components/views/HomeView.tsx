@@ -38,6 +38,8 @@ import {
   AnimatedHeartIcon,
 } from '../AnimatedSectionIcons';
 import { useSettings } from '../../context/SettingsContext';
+import { useAuth } from '../../context/AuthContext';
+import { HomeHero, HomeToolsRow, HomeAccountCard } from '../home/HomeHero';
 import { PWAInstallButton } from '../pwa/PWAInstallButton';
 import { FavoriteContactsWidget } from '../FavoriteContactsWidget';
 import { HealthDiaryWidget } from '../HealthDiaryWidget';
@@ -74,6 +76,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
   onOpenOnboardingTour,
 }) => {
   const { playClickSound, settings, updateSettings, toggleComfortableMode } = useSettings();
+  const { user } = useAuth();
   const [searchInput, setSearchInput] = useState('');
   const [weatherInfo, setWeatherInfo] = useState<{
     cityId: string;
@@ -110,20 +113,10 @@ export const HomeView: React.FC<HomeViewProps> = ({
   }, []);
 
   const [bubbleText, setBubbleText] = useState(visitGreeting.bubbleText);
-  const [nextReminder, setNextReminder] = useState<{ title: string; time: string }>({
-    title: 'Позвонить дочери',
-    time: '14:00',
-  });
-  const [featuredNews, setFeaturedNews] = useState<NewsItem>({
-    id: 'home-news-1',
-    title: 'Госуслуги: новые возможности для пенсионеров',
-    src: 'ТАСС',
-    date: '24 апреля 2025',
-    timestamp: Date.now(),
-    cat: 'Общество',
-    desc: 'На портале Госуслуг появились новые пошаговые сервисы для оформления справок и льгот без личного визита.',
-    url: 'https://www.gosuslugi.ru',
-  });
+  // Only a REAL reminder from the planner is shown; with none saved the card says so (no invented sample).
+  const [nextReminder, setNextReminder] = useState<{ title: string; time: string } | null>(null);
+  // Only a REAL news item is shown; until one loads (or if loading fails) the card says so — no invented sample.
+  const [featuredNews, setFeaturedNews] = useState<NewsItem | null>(null);
 
   const todayFormattedRu = useMemo(() => {
     try {
@@ -146,7 +139,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
           if (active && active.title) {
             setNextReminder({
               title: active.title,
-              time: active.time || '14:00',
+              time: active.time || '',
             });
           }
         }
@@ -319,210 +312,28 @@ export const HomeView: React.FC<HomeViewProps> = ({
         </div>
       )}
 
-      {/* ===================================================================== */}
-      {/* VINNUCHOK 8.0 SIGNATURE HERO STAGE (MOBILE + DESKTOP)                 */}
-      {/* ===================================================================== */}
-      <section
-        aria-label="Главный экран с помощником Винни"
-        className="relative rounded-3xl bg-gradient-to-b from-[#1E4F91] via-[#2B6CB0] to-[#DCEBFF] dark:from-[#06132E] dark:via-[#0B224E] dark:to-[#0F316E] border border-sky-300/60 dark:border-sky-500/40 shadow-[0_14px_38px_rgba(2,132,199,0.2)] overflow-hidden p-3 sm:p-7 lg:p-9"
-      >
-        {/* Ambient Volumetric Lighting & Floating Glowing Hearts */}
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute -top-20 -left-16 w-72 h-72 rounded-full bg-sky-300/30 blur-3xl"
-        />
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute -bottom-20 -right-16 w-80 h-80 rounded-full bg-blue-400/25 blur-3xl"
-        />
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute top-2.5 right-4 text-sky-200/80 animate-pulse"
-        >
-          <Heart className="w-5 h-5 sm:w-6 sm:h-6 fill-sky-300/50 drop-shadow-[0_0_10px_rgba(56,189,248,0.85)]" />
-        </div>
+      {/* Stage 2: first screen — greeting, 3D Vinnie, one big button (see components/home/HomeHero.tsx) */}
+      <HomeHero
+        userName={user?.username}
+        supportText={bubbleText}
+        playGreeting={visitGreeting.shouldPlayGreetingAnimation}
+        onAsk={() => onNavigate('chat')}
+        onNavigate={onNavigate}
+        onClickSound={playClickSound}
+        onActivateExtra={() => handleVinniClick()}
+      />
 
-        <div className="relative z-10 space-y-2.5 sm:space-y-6">
-          {/* Top Row: 3D Vinni on Left + Signature Speech Bubble on Right */}
-          <div className="grid grid-cols-12 gap-2.5 sm:gap-6 items-center">
-            {/* Left Column: Living 3D Vinni Mascot */}
-            <div className="col-span-5 sm:col-span-5 lg:col-span-5 flex flex-col items-center justify-center">
-              <div className="w-full max-w-[140px] sm:max-w-[250px] lg:max-w-[290px] flex items-center justify-center">
-                <VinniMascot
-                  size="hero"
-                  sectionContext="home"
-                  emotion="happy"
-                  showBubble={false}
-                  showMiniWorld={true}
-                  showStatusCard={false}
-                  autoGreetOnMount={visitGreeting.shouldPlayGreetingAnimation}
-                  initialGreetingState={visitGreeting.initialState}
-                  onClick={handleVinniClick}
-                />
-              </div>
-            </div>
+      <HomeToolsRow
+        comfortableMode={Boolean(settings.comfortableMode)}
+        onToggleComfortable={toggleComfortableMode}
+        onOpenEmergency={onOpenEmergency}
+        onOpenTour={onOpenOnboardingTour ? () => onOpenOnboardingTour('tour') : undefined}
+        onOpenEmotions={onOpenOnboardingTour ? () => onOpenOnboardingTour('emotions') : undefined}
+        onOpenMiniWorld={onOpenMiniWorld}
+        onClickSound={playClickSound}
+      />
 
-            {/* Right Column: Glassmorphic Speech Bubble + Context Badges */}
-            <div className="col-span-7 sm:col-span-7 lg:col-span-7 space-y-2 sm:space-y-4">
-              <div className="hidden sm:flex flex-wrap items-center gap-2">
-                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/20 backdrop-blur-md border border-white/30 text-white text-xs font-extrabold">
-                  <span className="w-2 h-2 rounded-full bg-emerald-300 animate-pulse" />
-                  <span>Внучок 8.0 • Живой 3D-компаньон</span>
-                </span>
-                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/15 border border-white/25 text-sky-50 text-xs font-bold">
-                  <span>{visitGreeting.periodBadge}</span>
-                </span>
-              </div>
-
-              {/* Signature Frosted Speech Bubble matching Reference Mockup */}
-              <div className="relative p-3 sm:p-6 rounded-2xl sm:rounded-3xl bg-white/92 dark:bg-[#0B1E42]/92 backdrop-blur-xl border-2 border-white/95 dark:border-sky-400/40 shadow-[0_10px_28px_rgba(6,19,46,0.15)] text-left space-y-0.5 sm:space-y-2">
-                <h1 className="text-[15px] sm:text-3xl lg:text-4xl font-black tracking-tight text-[#081A3E] dark:text-white leading-snug">
-                  Здравствуйте!
-                  <span className="block">Я Винни 💙</span>
-                </h1>
-
-                <p className="text-xs sm:text-xl font-extrabold text-[#1E3A8A] dark:text-sky-200 leading-snug">
-                  Чем могу помочь?
-                </p>
-
-                <p className="hidden sm:block text-xs sm:text-sm font-semibold text-slate-600 dark:text-sky-100/85 leading-relaxed pt-0.5">
-                  «{bubbleText}»
-                </p>
-              </div>
-
-              {/* Desktop & Mobile Quick Utility Pills (December 2026 Senior Care) */}
-              <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 pt-0.5">
-                <button
-                  type="button"
-                  onClick={() => {
-                    playClickSound();
-                    toggleComfortableMode();
-                  }}
-                  className={`px-3 py-1.5 rounded-xl text-xs font-extrabold flex items-center gap-1.5 shadow-xs transition-all cursor-pointer ${
-                    settings.comfortableMode
-                      ? 'bg-emerald-500 text-white border border-emerald-300'
-                      : 'bg-amber-300 hover:bg-amber-200 text-slate-950'
-                  }`}
-                >
-                  <Eye className="w-3.5 h-3.5 shrink-0" />
-                  <span>{settings.comfortableMode ? 'Режим «Мне удобно» ВКЛ ✓' : 'Мне удобно (крупно)'}</span>
-                </button>
-
-                {onOpenOnboardingTour && (
-                  <>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        playClickSound();
-                        onOpenOnboardingTour('tour');
-                      }}
-                      className="px-3 py-1.5 rounded-xl bg-white/90 dark:bg-sky-900/70 hover:bg-white text-[#081A3E] dark:text-sky-100 border border-white/60 text-xs font-extrabold flex items-center gap-1.5 transition-all cursor-pointer"
-                    >
-                      <Compass className="w-3.5 h-3.5 text-sky-600 shrink-0" />
-                      <span>Знакомство с Винни</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => {
-                        playClickSound();
-                        onOpenOnboardingTour('emotions');
-                      }}
-                      className="px-3 py-1.5 rounded-xl bg-white/90 dark:bg-sky-900/70 hover:bg-white text-[#081A3E] dark:text-sky-100 border border-white/60 text-xs font-extrabold flex items-center gap-1.5 transition-all cursor-pointer"
-                    >
-                      <Smile className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
-                      <span>100 эмоций Винни</span>
-                    </button>
-                  </>
-                )}
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    playClickSound();
-                    onOpenEmergency();
-                  }}
-                  className="hidden sm:inline-flex px-3 py-1.5 rounded-xl bg-red-600/90 hover:bg-red-600 text-white text-xs font-extrabold items-center gap-1.5 shadow-xs transition-all cursor-pointer"
-                >
-                  <ShieldAlert className="w-3.5 h-3.5 shrink-0" />
-                  <span>Мне кажется, меня обманывают!</span>
-                </button>
-                {onOpenMiniWorld && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      playClickSound();
-                      onOpenMiniWorld();
-                    }}
-                    className="hidden sm:inline-flex px-3 py-1.5 rounded-xl bg-white/80 dark:bg-sky-900/60 hover:bg-white text-[#081A3E] dark:text-sky-100 border border-white/60 dark:border-sky-400/30 text-xs font-extrabold items-center gap-1.5 transition-all cursor-pointer"
-                  >
-                    <span>🪐 Мини-мир и образы Винни</span>
-                  </button>
-                )}
-              </div>
-            </div>
-          </div>
-
-          {/* Bottom Hero Row: Signature Pill CTA Buttons */}
-          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 sm:gap-4 pt-0.5">
-            {/* 1. Primary Blue Glowing Button: Поговорить с Винни */}
-            <button
-              type="button"
-              onClick={() => {
-                playClickSound();
-                onNavigate('chat');
-              }}
-              className="min-h-[48px] sm:min-h-[68px] px-2.5 sm:px-6 py-2 sm:py-4 rounded-2xl sm:rounded-3xl bg-gradient-to-r from-[#0284C7] via-[#0EA5E9] to-[#2563EB] hover:from-[#0369A1] hover:to-[#1D4ED8] text-white font-black text-left shadow-[0_8px_22px_rgba(2,132,199,0.45)] border-2 border-sky-200/70 flex items-center gap-2 sm:gap-3.5 transition-all hover:-translate-y-0.5 active:scale-95 cursor-pointer"
-            >
-              <span className="w-8 h-8 sm:w-12 sm:h-12 rounded-xl sm:rounded-2xl bg-white/20 backdrop-blur-md border border-white/40 flex items-center justify-center shrink-0 shadow-inner">
-                <MessageSquare className="w-4 h-4 sm:w-6 sm:h-6 text-white fill-white/20" />
-              </span>
-              <span className="text-[11.5px] sm:text-lg leading-tight font-black min-w-0">
-                Поговорить
-                <span className="block">с Винни</span>
-              </span>
-            </button>
-
-            {/* 2. Secondary Frosted White Button: Найти инструкцию */}
-            <button
-              type="button"
-              onClick={() => {
-                playClickSound();
-                onNavigate('instructions');
-              }}
-              className="min-h-[48px] sm:min-h-[68px] px-2.5 sm:px-6 py-2 sm:py-4 rounded-2xl sm:rounded-3xl bg-white/95 dark:bg-[#0D2149]/95 hover:bg-white text-[#081A3E] dark:text-white font-black text-left shadow-[0_8px_20px_rgba(6,19,46,0.12)] border-2 border-white dark:border-sky-400/40 flex items-center gap-2 sm:gap-3.5 transition-all hover:-translate-y-0.5 active:scale-95 cursor-pointer"
-            >
-              <span className="w-8 h-8 sm:w-12 sm:h-12 rounded-xl sm:rounded-2xl bg-sky-100 dark:bg-sky-900/70 border border-sky-200 dark:border-sky-700 flex items-center justify-center shrink-0">
-                <BookOpen className="w-4 h-4 sm:w-6 sm:h-6 text-blue-600 dark:text-sky-300" />
-              </span>
-              <span className="text-[11.5px] sm:text-lg leading-tight font-black min-w-0">
-                Найти
-                <span className="block">инструкцию</span>
-              </span>
-            </button>
-
-            {/* 3. Обучающие Видеоуроки с Винни (42 урока) */}
-            <button
-              type="button"
-              onClick={() => {
-                playClickSound();
-                onNavigate('videos');
-              }}
-              className="col-span-2 sm:col-span-1 min-h-[48px] sm:min-h-[68px] px-3 sm:px-6 py-2 sm:py-4 rounded-2xl sm:rounded-3xl bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-700 hover:to-purple-700 text-white font-black text-left shadow-[0_8px_20px_rgba(79,70,229,0.3)] border-2 border-indigo-200/70 flex items-center gap-2.5 sm:gap-3.5 transition-all hover:-translate-y-0.5 active:scale-95 cursor-pointer"
-            >
-              <span className="w-8 h-8 sm:w-12 sm:h-12 rounded-xl sm:rounded-2xl bg-white/20 border border-white/40 flex items-center justify-center shrink-0">
-                <Video className="w-4 h-4 sm:w-6 sm:h-6 text-white" />
-              </span>
-              <span className="text-xs sm:text-lg leading-tight font-black min-w-0">
-                Видеоуроки с Винни
-                <span className="block text-[11px] sm:text-xs font-bold text-indigo-100">
-                  42 наглядных урока
-                </span>
-              </span>
-            </button>
-          </div>
-        </div>
-      </section>
+      <HomeAccountCard userName={user?.username} onNavigate={onNavigate} tip={dailyTip} />
 
       {/* ===================================================================== */}
       {/* VINNUCHOK 10.0 / DEC 2026: «⭐ МОЙ ДЕНЬ • УТРЕННИЙ ВИННИ»              */}
@@ -615,11 +426,11 @@ export const HomeView: React.FC<HomeViewProps> = ({
               <Clock className="w-4 h-4 sm:w-5 sm:h-5" />
             </span>
             <span className="font-extrabold text-xs sm:text-base text-[#081A3E] dark:text-white truncate">
-              {nextReminder.title}
+              {nextReminder ? nextReminder.title : 'Напоминаний пока нет. Нажмите, чтобы добавить'}
             </span>
           </div>
           <span className="px-2.5 py-1 rounded-xl bg-white dark:bg-[#08152E] text-blue-800 dark:text-sky-200 font-black text-xs sm:text-sm shrink-0 border border-sky-200/70 dark:border-sky-800">
-            {nextReminder.time}
+            {nextReminder ? nextReminder.time || 'без времени' : 'Добавить'}
           </span>
         </button>
       </section>
@@ -781,39 +592,45 @@ export const HomeView: React.FC<HomeViewProps> = ({
           </button>
         </div>
 
-        <button
-          type="button"
-          onClick={() => {
-            playClickSound();
-            onNavigate('news');
-          }}
-          className="w-full p-3 sm:p-4 rounded-2xl bg-[#F4F8FD] dark:bg-[#10254F]/80 hover:bg-sky-50 dark:hover:bg-[#153166] border border-sky-200/80 dark:border-sky-800/70 flex items-center justify-between gap-3 sm:gap-4 text-left transition-all active:scale-[0.99] cursor-pointer group"
-        >
-          {/* Left Visual Thumbnail */}
-          <div className="w-24 h-18 sm:w-32 sm:h-22 rounded-2xl bg-gradient-to-br from-[#06132E] via-[#0284C7] to-[#38BDF8] p-2 flex flex-col items-center justify-center text-white shrink-0 shadow-sm border border-sky-300/40">
-            <span className="text-[10px] font-black uppercase tracking-wider px-2 py-0.5 rounded-md bg-white/20 text-white">
-              {featuredNews.src || 'ГОСУСЛУГИ'}
-            </span>
-            <span className="text-xs font-extrabold text-sky-100 mt-1 text-center leading-tight line-clamp-1">
-              {featuredNews.cat || 'Общество'}
-            </span>
-          </div>
-
-          {/* Center Headline & Date */}
-          <div className="flex-1 min-w-0 space-y-1">
-            <div className="font-black text-sm sm:text-base text-[#081A3E] dark:text-white leading-snug line-clamp-2 group-hover:text-blue-700 dark:group-hover:text-sky-300 transition-colors">
-              {featuredNews.title}
+        {featuredNews ? (
+          <button
+            type="button"
+            onClick={() => {
+              playClickSound();
+              onNavigate('news');
+            }}
+            className="w-full p-3 sm:p-4 rounded-2xl bg-[#F4F8FD] dark:bg-[#10254F]/80 hover:bg-sky-50 dark:hover:bg-[#153166] border border-sky-200/80 dark:border-sky-800/70 flex items-center justify-between gap-3 sm:gap-4 text-left transition-all active:scale-[0.99] cursor-pointer group"
+          >
+            {/* Left Visual Thumbnail */}
+            <div className="w-24 h-18 sm:w-32 sm:h-22 rounded-2xl bg-gradient-to-br from-[#06132E] via-[#0284C7] to-[#38BDF8] p-2 flex flex-col items-center justify-center text-white shrink-0 shadow-sm border border-sky-300/40">
+              <span className="text-[10px] font-black uppercase tracking-wider px-2 py-0.5 rounded-md bg-white/20 text-white">
+                {featuredNews.src || 'ГОСУСЛУГИ'}
+              </span>
+              <span className="text-xs font-extrabold text-sky-100 mt-1 text-center leading-tight line-clamp-1">
+                {featuredNews.cat || 'Общество'}
+              </span>
             </div>
-            <div className="text-xs font-bold text-slate-500 dark:text-sky-300/80">
-              {featuredNews.date} • {featuredNews.src}
-            </div>
-          </div>
 
-          {/* Right Circular Arrow */}
-          <span className="w-9 h-9 rounded-full bg-sky-100 dark:bg-sky-900/80 text-blue-700 dark:text-sky-300 flex items-center justify-center shrink-0 group-hover:translate-x-0.5 transition-transform">
-            <ArrowRight className="w-4 h-4" />
-          </span>
-        </button>
+            {/* Center Headline & Date */}
+            <div className="flex-1 min-w-0 space-y-1">
+              <div className="font-black text-sm sm:text-base text-[#081A3E] dark:text-white leading-snug line-clamp-2 group-hover:text-blue-700 dark:group-hover:text-sky-300 transition-colors">
+                {featuredNews.title}
+              </div>
+              <div className="text-xs font-bold text-slate-500 dark:text-sky-300/80">
+                {featuredNews.date} • {featuredNews.src}
+              </div>
+            </div>
+
+            {/* Right Circular Arrow */}
+            <span className="w-9 h-9 rounded-full bg-sky-100 dark:bg-sky-900/80 text-blue-700 dark:text-sky-300 flex items-center justify-center shrink-0 group-hover:translate-x-0.5 transition-transform">
+              <ArrowRight className="w-4 h-4" />
+            </span>
+          </button>
+        ) : (
+          <p className="rounded-2xl bg-sky-50 p-4 text-base leading-relaxed text-slate-800 dark:bg-slate-800 dark:text-slate-100">
+            Свежие новости пока не загрузились. Откройте раздел «Новости» или попробуйте позже.
+          </p>
+        )}
       </section>
 
       {/* ===================================================================== */}

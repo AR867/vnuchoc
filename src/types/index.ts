@@ -128,6 +128,8 @@ export interface ChatMessage {
     badge?: string;
   }>;
   followUpQuestions?: string[];
+  /** where the answer came from (absent for older saved messages) */
+  source?: 'gemini' | 'knowledge_base';
 }
 
 export interface Conversation {
