@@ -1,5 +1,6 @@
 import type { Express, Request, Response, NextFunction } from 'express';
 import { parseChatBody } from './input.ts';
+import { detectEmergency } from '../assistantSafety.ts';
 import { runTurn, ERROR_TEXT, type KnowledgeHit, type OrchestratorDeps, type TurnEvent, type TurnInput } from './orchestrator.ts';
 import { openSse } from './sse.ts';
 import type { ToolRegistry } from './tools.ts';
@@ -51,6 +52,10 @@ export const STATUS_FOR_CODE: Record<string, number> = {
   aborted: 499,
   server: 502,
 };
+
+/** At most this many answers are generated at once on one server: a flood of slow requests cannot exhaust it. */
+export const MAX_CONCURRENT_TURNS = Number(process.env.AI_MAX_CONCURRENT_TURNS) > 0 ? Number(process.env.AI_MAX_CONCURRENT_TURNS) : 40;
+let activeTurns = 0;
 
 export function mountAiRoutes(d: AiRouteDeps): { orchestrator: OrchestratorDeps } {
   const orchestrator: OrchestratorDeps = {
@@ -118,12 +123,19 @@ export function mountAiRoutes(d: AiRouteDeps): { orchestrator: OrchestratorDeps 
     const p = await prepare(req, res);
     if (!p) return;
     const sse = openSse(res);
+    const emergencyFirst = detectEmergency(p.input.message); // an emergency is answered even when the server is busy
+    if (!emergencyFirst && activeTurns >= MAX_CONCURRENT_TURNS) {
+      sse.send({ type: 'error', code: 'rate_limited', message: 'Сейчас у Винни много вопросов. Подождите минуту и нажмите «Повторить».', retryable: true });
+      return sse.close();
+    }
+    activeTurns++;
     try {
       for await (const ev of runTurn(orchestrator, p.input)) sse.send(ev);
     } catch (e) {
       d.log({ ev: 'turn_crashed' });
       sse.send({ type: 'error', code: 'server', message: ERROR_TEXT.server, retryable: true });
     } finally {
+      activeTurns--;
       sse.close();
     }
   }));
@@ -134,9 +146,17 @@ export function mountAiRoutes(d: AiRouteDeps): { orchestrator: OrchestratorDeps 
     if (!p) return;
     let final: Extract<TurnEvent, { type: 'final' }> | null = null;
     let failure: Extract<TurnEvent, { type: 'error' }> | null = null;
-    for await (const ev of runTurn(orchestrator, p.input)) {
-      if (ev.type === 'final') final = ev;
-      else if (ev.type === 'error') failure = ev;
+    if (!detectEmergency(p.input.message) && activeTurns >= MAX_CONCURRENT_TURNS) {
+      return res.status(429).json({ error: 'rate_limited', message: 'Сейчас у Винни много вопросов. Подождите минуту и повторите.', retryable: true });
+    }
+    activeTurns++;
+    try {
+      for await (const ev of runTurn(orchestrator, p.input)) {
+        if (ev.type === 'final') final = ev;
+        else if (ev.type === 'error') failure = ev;
+      }
+    } finally {
+      activeTurns--;
     }
     if (final) {
       return res.json({

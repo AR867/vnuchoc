@@ -2036,13 +2036,13 @@ app.get('/api/admin/status', ah(async (req: Request, res: Response) => {
   return res.json({
     status: 'ok',
     metrics: {
-      appStatus: 'Работает штатно (Внучок Декабрь 2026 / 10.0)',
+      appStatus: 'Работает штатно',
       serverStatus: 'Активен (Express + Vite SPA)',
       uptimeSeconds: Math.floor((Date.now() - platformTelemetry.startedAt) / 1000),
       geminiAvailable: geminiKeyConfigured,
       geminiStatusLabel: geminiKeyConfigured
-        ? 'Подключён (gemini-3.8-flash + локальная база знаний Винни)'
-        : 'Автономный интеллектуальный движок Винни (ключ Gemini не задан)',
+        ? 'ИИ-помощник подключён'
+        : 'ИИ-помощник НЕ подключён: ключ не задан. Винни честно отвечает, что помощник недоступен (готовые инструкции работают).',
       databaseStatus: storageHealth.ok
         ? store.kind === 'postgres'
           ? 'Исправна (PostgreSQL)'
@@ -2052,6 +2052,8 @@ app.get('/api/admin/status', ah(async (req: Request, res: Response) => {
       // Moved here from the public health endpoint: only an administrator sees installation details.
       memoryUsageMb: Math.round(process.memoryUsage().rss / (1024 * 1024)),
       aiBudget: aiBudgetLimiter.getStats(),
+      // Vinni AI 2.0: counts only (never text); the key and model names are not shown
+      ai: { available: assistant.provider.isConfigured(), webSearch: assistant.cfg.webSearch, personalDataEncrypted: aiProfile.encrypted(), personalDataAllowed: aiProfile.personalDataAllowed(), usageToday: assistant.usage.snapshot() },
       backupVerified: lastBackupStatus.ok,
       deletionJournal: deletionRuntime ? deletionRuntime.status() : { mode: 'not_started', lastReconcile: null },
       lastBackupAt: lastBackupStatus.at,

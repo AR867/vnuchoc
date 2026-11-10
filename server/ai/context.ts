@@ -40,7 +40,10 @@ export function normalizeHistory(raw: unknown): { turns: HistoryTurn[]; omitted:
     kept.unshift(turns[i]);
   }
   omitted += turns.length - kept.length;
-  while (kept.length && kept[0].role !== 'user') kept.shift();
+  while (kept.length && kept[0].role !== 'user') {
+    kept.shift(); // the conversation the model sees starts with the person's question
+    omitted++;
+  }
   return { turns: kept, omitted };
 }
 

@@ -399,6 +399,9 @@ function AppContent() {
               initialPrompt={chatInitialPrompt}
               onClearInitialPrompt={() => setChatInitialPrompt('')}
               onOpenInstructionById={handleOpenInstructionById}
+              onNavigate={(view) => {
+                if ((VALID_VIEWS as string[]).includes(view)) navigateTo(view as ViewType);
+              }}
               autoStartVoice={autoStartVoice}
               onClearAutoStartVoice={() => setAutoStartVoice(false)}
             />

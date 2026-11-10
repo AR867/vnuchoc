@@ -1,28 +1,6 @@
 import { NewsItem, User, Conversation, FeedbackSubmission } from '../types';
-import {
-  generateSmartVinniAnswer,
-  type VinniRelatedInstruction,
-  type VinniQuickPhone,
-} from '../utils/vinniBrain';
-
-import {
-  formatVinniAnswerByDetailMode,
-  type VinniDetailMode,
-} from '../utils/ecosystem6';
 import { normalizeUsernameLookup } from '../utils/authValidator';
 import { HEALTH_DIARY_CONSENT_VERSION } from '../utils/healthDiary';
-
-export interface ChatResponse {
-  answer?: string;
-  relatedInstructions?: VinniRelatedInstruction[];
-  quickPhones?: VinniQuickPhone[];
-  followUpQuestions?: string[];
-  source?: 'gemini' | 'knowledge_base' | 'safety';
-  /** set by the client when the server could not answer and the built-in knowledge base was used instead */
-  degraded?: 'server_unavailable' | 'network_error';
-  error?: string;
-  message?: string;
-}
 
 export interface NewsResponse {
   items: NewsItem[];
@@ -164,43 +142,6 @@ function getHeaders(json = false): Record<string, string> {
 }
 
 export const api = {
-  async sendChat(
-    message: string,
-    history: Array<{ role: string; content: string }>,
-    image?: { mimeType: string; data: string } | null,
-    detailMode?: VinniDetailMode
-  ): Promise<ChatResponse> {
-    try {
-      const res = await fetch(`${API_BASE}/api/chat`, {
-        method: 'POST',
-        headers: getHeaders(true),
-        body: JSON.stringify({
-          message,
-          history,
-          image: image || undefined,
-          detailMode: detailMode || 'step_by_step',
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok || !data.answer) {
-        const localFallback = generateSmartVinniAnswer(message, history, Boolean(image));
-        return {
-          ...localFallback,
-          answer: formatVinniAnswerByDetailMode(localFallback.answer, detailMode),
-          degraded: 'server_unavailable',
-        };
-      }
-      return data;
-    } catch {
-      const localFallback = generateSmartVinniAnswer(message, history, Boolean(image));
-      return {
-        ...localFallback,
-        answer: formatVinniAnswerByDetailMode(localFallback.answer, detailMode),
-        degraded: 'network_error',
-      };
-    }
-  },
-
   async submitFeedback(payload: FeedbackSubmission): Promise<boolean> {
     try {
       const res = await fetch(`${API_BASE}/api/feedback`, {

@@ -29,6 +29,8 @@ export interface FakeScript {
   usage?: { prompt: number; output: number };
   /** Wait before answering (ms) — timeouts and cancellation. */
   delayMs?: number;
+  /** Pause between streamed chunks (ms) — a slow stream the person can stop. */
+  chunkDelayMs?: number;
   /** Deliver the chunks, then break the connection (a stream that dies halfway). */
   dieAfterChunks?: boolean;
   /** Never finish the response (hangs until the client gives up). */
@@ -121,7 +123,7 @@ export async function startFakeGemini(): Promise<FakeGemini> {
         const payload: any = { candidates: [candidate(script, pieces[i], last)] };
         if (last && usage) payload.usageMetadata = usage;
         send(payload);
-        if (script.delayMs && i < pieces.length - 1) await new Promise((r) => setTimeout(r, 15));
+        if (i < pieces.length - 1) await new Promise((r) => setTimeout(r, script.chunkDelayMs ?? (script.delayMs ? 15 : 0)));
       }
       if (script.dieAfterChunks) {
         // let the delivered chunks leave the socket, then cut it (a stream that dies halfway)

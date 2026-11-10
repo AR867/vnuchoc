@@ -22,7 +22,7 @@ import { SCAM_TOPICS } from '../../data/scamData';
 import { useSettings } from '../../context/SettingsContext';
 import { AnimatedShieldIcon } from '../AnimatedSectionIcons';
 import { VinniFaceIcon, VinniSectionCompanion } from '../VinniMascot';
-import { api } from '../../services/api';
+import { askOnce } from '../../services/aiApi';
 import {
   analyzeSuspiciousSituation,
   SUSPICIOUS_SITUATION_PRESETS,
@@ -217,14 +217,13 @@ export const ScamProtectionView: React.FC<ScamProtectionViewProps> = ({
     const prompt =
       situationText.trim() ||
       'Проверь, пожалуйста, этот скриншот на признаки мошенничества, фишинга или обмана. Объясни простыми словами, какие есть риски и как безопасно поступить.';
-    const res = await api.sendChat(prompt, [], {
-      mimeType: scamImage.mimeType,
-      data: scamImage.base64,
-    });
+    const res = await askOnce(prompt, { image: { mimeType: scamImage.mimeType, data: scamImage.base64 }, scenario: 'scam_check', mode: 'simple' });
     setScamImageLoading(false);
+    // No answer is invented: when the assistant cannot answer, the person is told so and gets the general rule, labelled as such.
     setScamImageReply(
-      res.answer ||
-        'Внимание: никогда не вводите коды из СМС и данные банковской карты по ссылкам из сообщений. Перезвоните в организацию самостоятельно по официальному номеру.'
+      res.ok
+        ? res.answer
+        : `${res.message}\n\nПока запомните общее правило (это не разбор вашего снимка): никогда не вводите коды из СМС и данные банковской карты по ссылкам из сообщений. Перезвоните в организацию сами — по номеру с официального сайта или с карты.`
     );
   };
 

@@ -16,7 +16,6 @@ import {
   guardAnswer,
   redactUnverified,
   OFFICIAL_HOSTS,
-  boundHistory,
   HEALTH_DISCLAIMER,
 } from '../../server/assistantSafety.ts';
 import { startServer, expectStartupFailure, randomSecret, type TestServer } from './harness.ts';
@@ -317,20 +316,6 @@ test('B-05 (сквозной): огромная и странная истори
   assert.equal(r.status, 200);
   assert.ok(Date.now() - t0 < 5000, 'ответ быстрый');
   assert.equal(r.body.source, 'gemini');
-});
-
-test('B-05: история разговора от клиента ограничена по числу ходов и длине, мусор приводится к пустым ходам', () => {
-  assert.deepEqual(boundHistory(undefined), []);
-  assert.deepEqual(boundHistory('строка'), []);
-  const long = Array.from({ length: 50 }, (_, i) => ({ role: 'user', content: `ход ${i} ${'а'.repeat(10_000)}` }));
-  const out = boundHistory(long);
-  assert.equal(out.length, 6, 'только последние шесть ходов');
-  assert.ok(out[5].content.startsWith('ход 49'));
-  assert.ok(out.every((t) => t.content.length <= 2600));
-  const weird = boundHistory([null, 'x', 5, { role: 5, content: { a: 1 } }, { role: 'user', content: 'ok' }]);
-  assert.deepEqual(weird, [
-    { role: '', content: '' }, { role: '', content: '' }, { role: '', content: '' }, { role: '', content: '' }, { role: 'user', content: 'ok' },
-  ]);
 });
 
 test('B-05: production не запускается с переопределённым адресом модели без явного разрешения стенда', async () => {

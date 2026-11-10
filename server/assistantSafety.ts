@@ -255,14 +255,3 @@ export function guardAnswer(answer: string, opts: { isHealth: boolean; known: st
   const r = redactUnverified(text, opts.known);
   return { answer: r.text, quickPhones, replaced, violations, linksRemoved: r.linksRemoved, phonesRemoved: r.phonesRemoved };
 }
-
-/** The conversation comes from the client (request body up to 8 MB): keep the last turns, each cut to a message's length. */
-export const HISTORY_TURNS = 6;
-export const HISTORY_TURN_CHARS = 2600;
-export function boundHistory(history: unknown): Array<{ role: string; content: string }> {
-  if (!Array.isArray(history)) return [];
-  return history.slice(-HISTORY_TURNS).map((t: { role?: unknown; content?: unknown } | null) => ({
-    role: typeof t?.role === 'string' ? t.role : '',
-    content: typeof t?.content === 'string' ? t.content.slice(0, HISTORY_TURN_CHARS) : '',
-  }));
-}

@@ -11,6 +11,7 @@ import { execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { startServer, randomSecret, testName, type TestServer } from '../security/harness.ts';
+import { startFakeGemini, type FakeGemini } from '../fixtures/fakeGemini.ts';
 
 const REPO_ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..', '..');
 const require_ = createRequire(import.meta.url);
@@ -35,17 +36,26 @@ const SWIFTSHADER = ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsa
 const T = { timeout: 120_000 };
 
 let server: TestServer;
+let noAiServer: TestServer;
+let fakeModel: FakeGemini;
 let browser: any;
 
 before(async () => {
   if (!pw) return;
   execFileSync('npx', ['vite', 'build'], { cwd: REPO_ROOT, stdio: 'pipe' });
-  server = await startServer({ sessionSecret: randomSecret() });
+  fakeModel = await startFakeGemini();
+  server = await startServer({
+    sessionSecret: randomSecret(),
+    extraEnv: { GEMINI_API_KEY: 'test-key-not-real', GEMINI_API_BASE_URL: fakeModel.baseUrl, VNUCHOK_ALLOW_GEMINI_BASE_URL: '1', AI_RATE_LIMIT_PER_MINUTE: '1000', AI_RETRIES: '0' },
+  });
+  noAiServer = await startServer({ sessionSecret: randomSecret() });
   browser = await pw.chromium.launch({ args: SWIFTSHADER });
 });
 after(async () => {
   await browser?.close();
   await server?.stop();
+  await noAiServer?.stop();
+  await fakeModel?.stop();
 });
 
 /**
@@ -276,10 +286,12 @@ async function ask(page: any, text: string) {
   await page.getByRole('button', { name: /Отправить вопрос Винни/ }).click();
 }
 
-test('помощник: состояние «думает» на время запроса, ответ приходит, ошибок нет', { ...T, skip }, async () => {
+test('помощник: состояние «думает» на время запроса, ответ приходит потоком, ошибок нет', { ...T, skip }, async () => {
   const { ctx, page, errors } = await newPage();
   try {
-    await page.route('**/api/chat', async (route: any) => {
+    fakeModel.reset();
+    fakeModel.enqueue({ chunks: ['Откройте «Настройки», ', 'затем «Экран» и ', 'выберите размер шрифта.'], usage: { prompt: 80, output: 18 } });
+    await page.route('**/api/ai/chat', async (route: any) => {
       await new Promise((r) => setTimeout(r, 1500));
       await route.continue();
     });
@@ -289,37 +301,72 @@ test('помощник: состояние «думает» на время за
     await waitState(page, 'thinking', 3_000);
     await page.getByText(/Винни внимательно изучает вопрос/).first().waitFor({ timeout: 3_000 });
     await page.waitForFunction(() => !document.body.innerText.includes('Винни внимательно изучает вопрос'), null, { timeout: 30_000 });
-    // The test server has no AI key, so it answers from the built-in knowledge base — and says so.
-    await page.getByText('Ответ из встроенной базы знаний Винни: ИИ при этом не использовался.').first().waitFor({ timeout: 5_000 });
+    await page.getByText('выберите размер шрифта.').first().waitFor({ timeout: 5_000 });
     assert.equal(await page.getByText('Нет связи с сервером Винни').count(), 0, 'ответ пришёл от сервера: сообщения о сбое нет');
+    // under the answer there are real actions
+    for (const name of ['Объясни проще', 'Подробнее', 'По шагам', 'Копировать']) await page.getByRole('button', { name }).first().waitFor({ timeout: 3_000 });
     assert.deepEqual(errors, []);
   } finally {
     await ctx.close();
   }
 });
 
-test('помощник: сервер не ответил — Винни реагирует, понятное сообщение и «Повторить», ответ подписан как резервный', { ...T, skip }, async () => {
+test('помощник: нет связи с сервером — Винни реагирует, понятное сообщение и «Повторить вопрос», никакого выдуманного ответа', { ...T, skip }, async () => {
   const { ctx, page, errors } = await newPage();
   try {
+    fakeModel.reset();
+    fakeModel.enqueue({ text: 'Позвонить внуку по видео можно через «Видеозвонок».' });
     let fail = true;
-    await page.route('**/api/chat', (route: any) =>
-      fail
-        ? route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: 'boom', message: 'внутренняя ошибка' }) })
-        : route.continue()
-    );
+    await page.route('**/api/ai/chat', (route: any) => (fail ? route.abort('connectionrefused') : route.continue()));
     await page.goto(`${server.baseUrl}/?view=chat`, { waitUntil: 'networkidle' });
     await waitRender(page, 'webgl');
     await ask(page, 'Как позвонить внуку по видеосвязи?');
     await waitState(page, 'error', 5_000);
     const notice = page.getByRole('alert').filter({ hasText: 'Нет связи с сервером Винни' });
     await notice.waitFor({ timeout: 5_000 });
-    assert.match(await notice.innerText(), /встроенной\s+базы знаний|встроенной базы знаний/);
-    await page.getByText('Ответ из встроенной базы знаний Винни: ИИ при этом не использовался.').first().waitFor({ timeout: 5_000 });
+    assert.equal(await page.getByText('Ответ из встроенной базы знаний').count(), 0, 'подмены ответом из базы знаний нет');
+    assert.equal(await page.locator('[data-msg-role="bot"]').count(), 1, 'в разговоре только приветствие: ответа ИИ не выдумано');
 
     // «Повторить вопрос» works once the server is back, and the notice goes away
     fail = false;
     await notice.getByRole('button', { name: 'Повторить вопрос' }).click();
     await page.getByRole('alert').filter({ hasText: 'Нет связи с сервером Винни' }).waitFor({ state: 'detached', timeout: 15_000 });
+    await page.getByText('Позвонить внуку по видео можно через «Видеозвонок».').first().waitFor({ timeout: 10_000 });
+    assert.deepEqual(errors, []);
+  } finally {
+    await ctx.close();
+  }
+});
+
+test('помощник: ИИ на сервере недоступен — честное сообщение и готовые инструкции, подписанные «это не ответ ИИ»', { ...T, skip }, async () => {
+  const { ctx, page, errors } = await newPage();
+  try {
+    await page.goto(`${noAiServer.baseUrl}/?view=chat`, { waitUntil: 'networkidle' });
+    await ask(page, 'Как войти в Госуслуги?');
+    const notice = page.getByRole('alert').filter({ hasText: 'Помощник сейчас недоступен' });
+    await notice.waitFor({ timeout: 10_000 });
+    assert.match(await notice.innerText(), /это не ответ ИИ/);
+    assert.equal(await page.locator('[data-msg-role="bot"]').count(), 1, 'ответа ИИ в разговоре нет');
+    assert.deepEqual(errors, []);
+  } finally {
+    await ctx.close();
+  }
+});
+
+test('помощник: «Стоп» оставляет уже написанное и помечает ответ как неполный; «Повторить» просит заново', { ...T, skip }, async () => {
+  const { ctx, page, errors } = await newPage();
+  try {
+    fakeModel.reset();
+    fakeModel.onRequest((q) => (q.stream ? { chunks: ['Первая часть ответа. '], delayMs: 1, hang: false, dieAfterChunks: true } : undefined));
+    await page.goto(`${server.baseUrl}/?view=chat`, { waitUntil: 'networkidle' });
+    await ask(page, 'Расскажи про Wi-Fi');
+    await page.getByText('Первая часть ответа.').first().waitFor({ timeout: 10_000 });
+    await page.getByText(/Ответ остановлен или оборвался/).first().waitFor({ timeout: 10_000 });
+    fakeModel.reset();
+    fakeModel.enqueue({ text: 'Полный ответ про Wi-Fi.' });
+    await page.getByRole('button', { name: 'Повторить', exact: true }).first().click();
+    await page.getByText('Полный ответ про Wi-Fi.').first().waitFor({ timeout: 10_000 });
+    assert.equal(await page.getByText('Первая часть ответа.').count(), 0, 'повтор не задвоил текст');
     assert.deepEqual(errors, []);
   } finally {
     await ctx.close();

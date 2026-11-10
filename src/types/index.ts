@@ -128,8 +128,17 @@ export interface ChatMessage {
     badge?: string;
   }>;
   followUpQuestions?: string[];
-  /** where the answer came from (absent for older saved messages) */
-  source?: 'gemini' | 'knowledge_base' | 'safety';
+  /** where the answer came from (absent for older saved messages; 'knowledge_base' only in old saved conversations) */
+  source?: 'gemini' | 'knowledge_base' | 'safety' | 'ai';
+  /** web sources the answer is based on (Vinni AI 2.0) */
+  sources?: Array<{ url: string; title: string; domain: string }>;
+  /** what was used for this answer: personal memory items, attached documents, internet, app materials */
+  context?: { memoryItems: number; documents: number; web: boolean; knowledge: boolean };
+  /** the answer broke off (stopped by the person or the connection was lost) */
+  interrupted?: boolean;
+  safetyLevel?: 'emergency' | 'health';
+  /** names of attached documents (the text itself is not stored in the conversation) */
+  attachmentNames?: string[];
 }
 
 export interface Conversation {

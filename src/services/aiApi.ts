@@ -124,6 +124,26 @@ export async function streamChat(req: ChatRequest, onEvent: (e: StreamEvent) => 
   if (!finished) onEvent({ type: 'error', code: 'client_network', message: 'Связь прервалась на полуслове. Нажмите «Повторить».', retryable: true, partial: true });
 }
 
+/** One question, one answer (for screens that are not a conversation). Failure is data — never a made-up answer. */
+export async function askOnce(
+  message: string,
+  opts: { image?: { mimeType: string; data: string } | null; scenario?: Scenario; mode?: AnswerMode; signal?: AbortSignal } = {},
+): Promise<{ ok: true; answer: string; sources: AiSource[]; safety?: FinalEvent['safety'] } | { ok: false; code: ErrorCode; message: string; retryable: boolean }> {
+  let final: FinalEvent | null = null;
+  let failure: Extract<StreamEvent, { type: 'error' }> | null = null;
+  await streamChat(
+    { message, history: [], mode: opts.mode ?? 'simple', voice: false, scenario: opts.scenario, image: opts.image ?? null, webSearch: true, useMemory: false },
+    (e) => {
+      if (e.type === 'final') final = e;
+      else if (e.type === 'error') failure = e;
+    },
+    opts.signal,
+  );
+  if (final) return { ok: true, answer: (final as FinalEvent).answer, sources: (final as FinalEvent).sources, safety: (final as FinalEvent).safety };
+  const f = failure as Extract<StreamEvent, { type: 'error' }> | null;
+  return { ok: false, code: f?.code ?? 'server', message: f?.message ?? 'Не удалось получить ответ. Попробуйте ещё раз.', retryable: f?.retryable ?? true };
+}
+
 // ---------------------------------------------------------------------------------------------------------------------
 // Person's own data
 

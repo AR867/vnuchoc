@@ -31,7 +31,7 @@ import {
 import { VINNI_EMOTION_BY_CODE } from '../../utils/vinniEmotions100';
 import { VinniMascot } from '../VinniMascot';
 import { useSettings } from '../../context/SettingsContext';
-import { api } from '../../services/api';
+import { askOnce } from '../../services/aiApi';
 
 interface VideoLibraryViewProps {
   onOpenInstructionById: (instructionId: string) => void;
@@ -313,13 +313,15 @@ export const VideoLibraryView: React.FC<VideoLibraryViewProps> = ({
     setVinniEmotionCode(76); // #76 Реакция на вопрос
 
     const contextualPrompt = `Пользователь смотрит обучающий урок «${activeVideo.title}» (${activeVideo.categoryLabel}, источник: ${activeVideo.officialSourceName}). Краткое содержание урока: ${activeVideo.summaryPoints.join(' ')}. Вопрос пользователя: "${q}". Ответь очень доброжелательно, терпеливо и простыми словами для пенсионера.`;
-    const res = await api.sendChat(contextualPrompt, []);
+    const res = await askOnce(contextualPrompt, { mode: 'simple' });
     setGuideLoading(false);
     setCustomQuestion('');
     setVinniEmotionCode(21); // #21 Уверенность
+    // When the assistant cannot answer, say so and show the lesson's own text — clearly not as the assistant's answer.
     setVinniGuideReply(
-      res.answer ||
-        `${activeVideo.vinniSimpleExplanation}\n\nПошагово: ${activeVideo.summaryPoints.join(' ')}`
+      res.ok
+        ? res.answer
+        : `${res.message}\n\nПока вот пояснение из самого урока (это не ответ помощника):\n${activeVideo.vinniSimpleExplanation}\n\nПошагово: ${activeVideo.summaryPoints.join(' ')}`
     );
   };
 
