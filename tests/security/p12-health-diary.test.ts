@@ -145,7 +145,7 @@ test('H7: удаление аккаунта удаляет копию дневн
   await grant(u.token);
   await api(s, 'PUT', '/api/health-diary', { bloodPressure: [reading('bp1')], medications: [] }, u.token);
   assert.equal(await storedDiaryRows(u.user.id), 1);
-  assert.equal((await api(s, 'DELETE', '/api/auth/account', undefined, u.token)).status, 200);
+  assert.equal((await api(s, 'DELETE', '/api/auth/account', { password: 'delete-diary-1' }, u.token)).status, 200);
   assert.equal(await storedDiaryRows(u.user.id), 0);
 });
 

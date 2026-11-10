@@ -7,7 +7,7 @@ import os from 'os';
 import path from 'path';
 import crypto from 'crypto';
 import type { Store, StoreSnapshot, SnapshotCollection } from '../storage/types.ts';
-import { SNAPSHOT_COLLECTIONS } from '../storage/types.ts';
+import { SNAPSHOT_COLLECTIONS, DELETED_AUTHOR_NAME } from '../storage/types.ts';
 import { JsonStore } from '../storage/jsonStore.ts';
 import { PostgresStore } from '../storage/postgresStore.ts';
 import { migrate, quoteIdent } from '../storage/migrator.ts';
@@ -289,7 +289,7 @@ export function applyDeletionLedger(
 ): { snapshot: StoreSnapshot; removed: Record<string, number> } {
   const isDeleted = (id: unknown) => typeof id === 'string' && deleted.has(sha256Hex(id)) ;
   const goneIds = new Set(snapshot.users.filter((u) => isDeleted(u.id)).map((u) => u.id));
-  const removed = { users: 0, sessions: 0, conversations: 0, familyLinks: 0, videoRooms: 0, healthDiaries: 0, suggestionsUnlinked: 0 };
+  const removed = { users: 0, sessions: 0, conversations: 0, familyLinks: 0, videoRooms: 0, healthDiaries: 0, suggestionsUnlinked: 0, suggestionsRemoved: 0 };
   const keep = <T,>(list: T[], gone: (x: T) => boolean, counter: keyof typeof removed) =>
     list.filter((x) => {
       if (gone(x)) {
@@ -306,12 +306,21 @@ export function applyDeletionLedger(
     familyLinks: keep(snapshot.familyLinks, (l) => goneIds.has(l.primaryUserId) || (l.helperUserId !== undefined && goneIds.has(l.helperUserId)), 'familyLinks'),
     videoRooms: keep(snapshot.videoRooms, (r) => r.hostUserId !== undefined && goneIds.has(r.hostUserId), 'videoRooms'),
     healthDiaries: keep(snapshot.healthDiaries, (d) => goneIds.has(d.userId), 'healthDiaries'),
-    // Tickets are kept (as in the live database) but are no longer linked to the deleted account.
-    suggestions: snapshot.suggestions.map((t) => {
+    // As in the live database: private tickets of a deleted person go, public suggestions stay without link, name, screenshot.
+    suggestions: snapshot.suggestions
+      .filter((t) => {
+        if (t.userId !== undefined && goneIds.has(t.userId) && t.isPrivateTicket === true) {
+          removed.suggestionsRemoved++;
+          return false;
+        }
+        return true;
+      })
+      .map((t) => {
       if (t.userId !== undefined && goneIds.has(t.userId)) {
         removed.suggestionsUnlinked++;
-        const { userId: _gone, ...rest } = t;
-        return rest as typeof t;
+        // Same as in the live database: the ticket stays, but without the link, the name and the screenshot.
+        const { userId: _gone, screenshotDataUrl: _shot, ...rest } = t;
+        return { ...rest, authorName: DELETED_AUTHOR_NAME } as typeof t;
       }
       return t;
     }),

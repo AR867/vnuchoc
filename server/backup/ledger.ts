@@ -67,7 +67,27 @@ function seal(events: LedgerEvent[], key: Buffer, now: number, version: number):
 
 const damaged = () => new BackupError('ledger_integrity', 'Журнал удалений повреждён, изменён или создан другим ключом.');
 
-function open(file: Buffer, key: Buffer): LedgerEvent[] {
+/** A key (or the current key followed by older ones kept only for reading, see key rotation in server/deletion). */
+export type LedgerKeys = Buffer | Buffer[];
+const keyList = (k: LedgerKeys): Buffer[] => (Array.isArray(k) ? k : [k]);
+
+/** Tries each key in turn; an object is accepted when exactly one of them authenticates it. */
+function open(file: Buffer, keys: LedgerKeys): LedgerEvent[] {
+  const list = keyList(keys);
+  let last: unknown = null;
+  for (const key of list) {
+    try {
+      return openWith(file, key);
+    } catch (err) {
+      // «Not authenticated by this key» is the only reason to try the next key; a structural or content error is final.
+      last = err;
+      if (!(err instanceof BackupError) || err.code !== 'ledger_integrity') throw err;
+    }
+  }
+  throw last ?? damaged();
+}
+
+function openWith(file: Buffer, key: Buffer): LedgerEvent[] {
   if (file.length < 5 + 12 + 16 || !file.subarray(0, 4).equals(MAGIC)) throw damaged();
   const version = file[4];
   if (version !== WRITE_V1 && version !== WRITE_V2) throw damaged();
@@ -110,10 +130,10 @@ export interface LedgerState {
 export type LedgerCache = Map<string, LedgerEvent[]>;
 
 /** Everything recorded so far. Throws on a damaged or foreign object (never skips it). */
-export async function readLedger(dest: BackupDestination, key: Buffer, cache?: LedgerCache): Promise<LedgerState> {
+export async function readLedger(dest: BackupDestination, key: LedgerKeys, cache?: LedgerCache, only?: (name: string) => boolean): Promise<LedgerState> {
   const deleted = new Map<string, number>();
   const revoked = new Map<string, number>();
-  const objects = (await dest.list()).filter((o) => LEDGER_NAME_RE.test(o.name));
+  const objects = (await dest.list()).filter((o) => LEDGER_NAME_RE.test(o.name) && (!only || only(o.name)));
   for (const o of objects) {
     let events = cache?.get(o.name);
     if (!events) {
@@ -134,7 +154,7 @@ export async function readLedger(dest: BackupDestination, key: Buffer, cache?: L
 }
 
 /** All deleted-account hashes recorded so far (hash → time of the earliest deletion). Throws on a damaged object. */
-export async function readDeletionLedger(dest: BackupDestination, key: Buffer): Promise<Map<string, number>> {
+export async function readDeletionLedger(dest: BackupDestination, key: LedgerKeys): Promise<Map<string, number>> {
   return (await readLedger(dest, key)).deleted;
 }
 
@@ -164,7 +184,7 @@ export async function appendToDeletionLedger(
  */
 export async function recordLedgerEvent(
   dest: BackupDestination,
-  key: Buffer,
+  key: Buffer, // always the CURRENT key: new objects are never written with an old one
   event: LedgerEvent,
   now: number = Date.now()
 ): Promise<string> {

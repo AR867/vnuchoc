@@ -15,6 +15,7 @@ import fs from 'fs';
 import dotenv from 'dotenv';
 import { createPool, maskDatabaseUrl, resolveSchemaName } from '../server/storage/pgConfig.ts';
 import { migrateJsonToPostgres } from '../server/storage/jsonMigration.ts';
+import { loadDeletionJournal } from '../server/deletion/journal.ts';
 
 dotenv.config({ quiet: true });
 
@@ -34,7 +35,13 @@ async function main() {
   const pool = createPool();
   try {
     console.info(`Источник: ${source}\nБаза: ${maskDatabaseUrl(process.env.DATABASE_URL || '')}, схема: ${schema}\nРежим: ${dryRun ? 'проверка (dry-run), без записи' : 'перенос'}`);
-    const report = await migrateJsonToPostgres({ sourceDir: source, pool, schema, dryRun });
+    // Accounts the deletion journal knows about stay deleted even if this export (or the target) still has them (audit H3).
+    const setup = loadDeletionJournal(process.env);
+    if (setup.mode !== 'enabled' && !process.argv.includes('--no-deletion-journal')) {
+      throw new Error('Журнал удалений не настроен (DELETION_LEDGER_*): миграция из старого экспорта может вернуть удалённые аккаунты. Настройте журнал или, осознанно, добавьте --no-deletion-journal.');
+    }
+    const journalDeletedHashes = setup.mode === 'enabled' ? (await setup.journal.read()).deleted : undefined;
+    const report = await migrateJsonToPostgres({ sourceDir: source, pool, schema, dryRun, journalDeletedHashes });
     const summary: Record<string, string> = {};
     for (const [name, c] of Object.entries(report.collections)) {
       summary[name] = `источник ${c.source} · перенесено ${c.inserted} · уже было ${c.alreadyPresent} · конфликтов ${c.conflicts} · в карантине ${c.quarantined} · пропущено ${c.skipped}`;

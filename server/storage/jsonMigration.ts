@@ -144,6 +144,8 @@ export async function migrateJsonToPostgres(opts: {
   schema: string;
   dryRun?: boolean;
   now?: number;
+  /** Account-id hashes the deletion journal knows are deleted (audit H3): treated exactly like tombstones. */
+  journalDeletedHashes?: ReadonlyMap<string, number>;
 }): Promise<MigrationReport> {
   const { pool, schema } = opts;
   const dryRun = Boolean(opts.dryRun);
@@ -197,6 +199,7 @@ export async function migrateJsonToPostgres(opts: {
     for (const tb of (src.data['account_tombstones.json'] as any[]) || []) {
       if (isObj(tb) && typeof tb.idHash === 'string' && /^[0-9a-f]{64}$/.test(tb.idHash)) deletedHashes.add(tb.idHash);
     }
+    for (const h of opts.journalDeletedHashes?.keys() ?? []) if (/^[0-9a-f]{64}$/.test(h)) deletedHashes.add(h);
     const isDeleted = (id: unknown) =>
       typeof id === 'string' && deletedHashes.has(crypto.createHash('sha256').update(id, 'utf8').digest('hex'));
 
@@ -602,6 +605,18 @@ export async function migrateJsonToPostgres(opts: {
       const r = await client.query(
         `INSERT INTO ${t('account_tombstones')} (id_hash, deleted_at) VALUES ($1, $2) ON CONFLICT (id_hash) DO NOTHING`,
         [raw.idHash, ts(raw.deletedAt)]
+      );
+      if (r.rowCount) tbReport.inserted++;
+      else tbReport.alreadyPresent++;
+    }
+
+    // The journal's deletions are carried into the target as tombstones too, so the database itself keeps refusing them.
+    for (const [idHash, at] of opts.journalDeletedHashes ?? []) {
+      if (!/^[0-9a-f]{64}$/.test(idHash)) continue;
+      tbReport.source++;
+      const r = await client.query(
+        `INSERT INTO ${t('account_tombstones')} (id_hash, deleted_at) VALUES ($1, $2) ON CONFLICT (id_hash) DO NOTHING`,
+        [idHash, ts(at)]
       );
       if (r.rowCount) tbReport.inserted++;
       else tbReport.alreadyPresent++;

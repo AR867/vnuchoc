@@ -97,6 +97,27 @@ test('H2: повторная миграция не возвращает удал
   assert.equal(expected.validUsers - 1, (await store.userStats()).total);
 });
 
+test('H3: миграция из старого экспорта не возвращает аккаунт, удалённый по журналу, даже если «надгробия» нет ни в экспорте, ни в базе', { skip: pgSkip }, async () => {
+  const schemaWith = await freshSchema();
+  const schemaWithout = await freshSchema();
+  const src = tmp('vnuchok-stand-');
+  writeSyntheticDataSet(src, { users: 8 });
+  const users = JSON.parse(fs.readFileSync(path.join(src, 'users.json'), 'utf-8'));
+  const victim = Object.values<any>(users).find((u) => u.username === 'Тест Пользователь 3');
+  fs.writeFileSync(path.join(src, 'account_tombstones.json'), '[]'); // the export knows nothing about the deletion
+  // Control: without the journal the old export brings the deleted account back — the gap the journal closes.
+  await migrateJsonToPostgres({ sourceDir: src, pool: pool!, schema: schemaWithout });
+  assert.ok(await new PostgresStore(pool!, schemaWithout, false).getUserById(victim.id), 'precondition: без журнала аккаунт вернулся');
+
+  const report = await migrateJsonToPostgres({ sourceDir: src, pool: pool!, schema: schemaWith, journalDeletedHashes: new Map([[sha(victim.id), 1234]]) });
+  const store = new PostgresStore(pool!, schemaWith, false);
+  assert.equal(await store.getUserById(victim.id), null, 'удалённый по журналу аккаунт не вернулся');
+  assert.equal((await store.listConversations(victim.id)).length, 0, 'и его данные тоже');
+  assert.equal(await store.isTombstoned(sha(victim.id)), true, 'в базу перенесено «надгробие»');
+  assert.equal(report.collections.users.reasons.deleted_account, 1);
+  assert.ok((await store.userStats()).total >= 7, 'остальные аккаунты перенесены');
+});
+
 test('H2: данные удалённого человека не сохраняются в карантине миграции', { skip: pgSkip }, async () => {
   // A partial export: the account record is not in it any more, but its conversations, family links, rooms
   // and the tombstone are. Before the fix those leftovers were quarantined WHOLE as «orphans».

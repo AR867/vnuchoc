@@ -11,9 +11,12 @@
  *
  * Environment:
  *   DELETION_LEDGER_KEY              32 random bytes, 64 hex chars (openssl rand -hex 32). MUST differ from BACKUP_ENCRYPTION_KEY.
+ *   DELETION_LEDGER_KEY_PREVIOUS     key rotation: older keys (comma separated), used ONLY to read objects written earlier
  *   DELETION_LEDGER_TARGET           dir | s3
  *   DELETION_LEDGER_DIR              for dir: an existing directory on a SEPARATE disk/volume (not the data dir, not BACKUP_DIR)
  *   DELETION_LEDGER_S3_ENDPOINT, _REGION, _BUCKET, _ACCESS_KEY_ID, _SECRET_ACCESS_KEY, _PREFIX (default vnuchok-deletion-ledger/)
+ *   DELETION_LEDGER_MIRROR_DIR       optional second copy of the journal on ANOTHER disk, kept up to date by the server itself
+ *                                    (after every deletion / withdrawal and every reconcile); proven by reading it back
  *   VNUCHOK_ALLOW_NO_DELETION_LEDGER=1   production only: start WITHOUT the journal (loud warning; deleted accounts
  *                                        then depend on the backup-time mirror only). An explicit, temporary choice.
  *   DELETION_RECONCILE_MAX           how many pending deletions one reconcile run may complete (default 20)
@@ -35,17 +38,41 @@ export class JournalUnavailableError extends Error {
   }
 }
 
+/** 16 hex characters of a salted hash of the key: identifies a key without revealing it. */
+export const ledgerKeyFingerprint = (key: Buffer) => crypto.createHash('sha256').update(Buffer.concat([Buffer.from('vnuchok-deletion-ledger-key:'), key])).digest('hex').slice(0, 16);
+
 export class DeletionJournal {
   private readonly cache: LedgerCache = new Map();
   readonly dest: BackupDestination;
   private readonly key: Buffer;
-  constructor(dest: BackupDestination, key: Buffer) {
+  private readonly previous: Buffer[];
+  constructor(dest: BackupDestination, key: Buffer, previousKeys: Buffer[] = []) {
     this.dest = dest;
     this.key = key;
+    this.previous = previousKeys;
+  }
+
+  /** Non-secret fingerprints (not the keys) to check that the right keys are configured: current first, then older. */
+  keyFingerprints(): { current: string; previous: string[] } {
+    return { current: ledgerKeyFingerprint(this.key), previous: this.previous.map(ledgerKeyFingerprint) };
+  }
+
+  /** Every key that can read the journal: the current one, then the older ones. */
+  readKeys(): Buffer[] {
+    return [this.key, ...this.previous];
+  }
+
+  currentKey(): Buffer {
+    return this.key;
   }
 
   describe() {
     return this.dest.describe();
+  }
+
+  /** True when the journal records that this account (sha256 of its id) was deleted. Throws when the journal cannot be read. */
+  async isDeleted(idHash: string): Promise<boolean> {
+    return (await this.read()).deleted.has(idHash);
   }
 
   /** Writes the event and proves it can be read back. Throws JournalUnavailableError — the caller must stop. */
@@ -59,7 +86,7 @@ export class DeletionJournal {
 
   /** Everything recorded so far. Throws BackupError on a damaged / foreign object. */
   read(): Promise<LedgerState> {
-    return readLedger(this.dest, this.key, this.cache);
+    return readLedger(this.dest, this.readKeys(), this.cache);
   }
 
   /**
@@ -95,11 +122,24 @@ export function loadDeletionJournal(
   env: NodeJS.ProcessEnv = process.env,
   opts: { protectedDirs?: string[] } = {}
 ): JournalSetup {
-  const configured = Object.keys(env).some((k) => k.startsWith(PREFIX) && !k.startsWith('DELETION_RECONCILE') && String(env[k] || '').trim() !== '');
+  const configured = Object.keys(env).some((k) => k.startsWith(PREFIX) && !k.startsWith('DELETION_RECONCILE') && k !== 'DELETION_LEDGER_MIRROR_DIR' && String(env[k] || '').trim() !== '');
   if (!configured) {
     return { mode: 'disabled', reason: env.VNUCHOK_ALLOW_NO_DELETION_LEDGER === '1' ? 'explicitly_allowed' : 'not_configured' };
   }
   const key = parseLedgerKey(env.DELETION_LEDGER_KEY);
+  const previous = String(env.DELETION_LEDGER_KEY_PREVIOUS || '')
+    .split(/[\s,;]+/)
+    .filter(Boolean)
+    .map((raw, i) => {
+      try {
+        return parseBackupKey(raw);
+      } catch {
+        throw new BackupError('bad_key', `DELETION_LEDGER_KEY_PREVIOUS: ключ №${i + 1} некорректен (нужно 32 байта: 64 hex-символа или base64).`);
+      }
+    });
+  if (previous.some((k) => k.equals(key))) {
+    throw new BackupError('ledger_key_duplicate', 'DELETION_LEDGER_KEY_PREVIOUS содержит текущий ключ: старыми должны быть только прежние ключи.');
+  }
   if (env.BACKUP_ENCRYPTION_KEY) {
     let backupKey: Buffer | null = null;
     try {
@@ -107,8 +147,8 @@ export function loadDeletionJournal(
     } catch {
       /* the backup config reports its own problem */
     }
-    if (backupKey && backupKey.equals(key)) {
-      throw new BackupError('ledger_key_shared', 'DELETION_LEDGER_KEY совпадает с BACKUP_ENCRYPTION_KEY. Журнал удалений должен иметь независимый ключ.');
+    if (backupKey && [key, ...previous].some((k) => k.equals(backupKey!))) {
+      throw new BackupError('ledger_key_shared', 'Ключ журнала удалений (текущий или прежний) совпадает с BACKUP_ENCRYPTION_KEY. Журнал удалений должен иметь независимый ключ.');
     }
   }
   const target = (env.DELETION_LEDGER_TARGET || '').trim();
@@ -147,7 +187,7 @@ export function loadDeletionJournal(
   } else {
     throw new BackupError('no_target', 'DELETION_LEDGER_TARGET не задан (dir | s3).');
   }
-  return { mode: 'enabled', journal: new DeletionJournal(dest, key) };
+  return { mode: 'enabled', journal: new DeletionJournal(dest, key, previous) };
 }
 
 function parseLedgerKey(raw: string | undefined): Buffer {

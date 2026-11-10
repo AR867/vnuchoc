@@ -514,3 +514,153 @@ test('H3: сверка читает уже расшифрованные объе
   await counting.read();
   assert.equal(gets, first + 1, 'only the new object was fetched');
 });
+
+// ============================ key management and disaster recovery ============================
+
+import { rotateJournal, mirrorJournal } from '../../server/deletion/maintenance.ts';
+import { ledgerKeyFingerprint } from '../../server/deletion/journal.ts';
+
+test('H3 ключи: после смены ключа старые записи читаются старым ключом, новые пишутся только новым', async () => {
+  const dir = tmp('vnuchok-rot-');
+  const dest = new LocalDirectoryDestination(dir, {});
+  const keyA = crypto.randomBytes(32);
+  const keyB = crypto.randomBytes(32);
+  const jA = new DeletionJournal(dest, keyA);
+  await jA.record({ kind: 'account_deleted', idHash: sha('a'), at: T0 });
+  await jA.record({ kind: 'health_consent_revoked', idHash: sha('b'), at: T0 + 1 });
+
+  const jB = new DeletionJournal(dest, keyB, [keyA]);
+  const both = await jB.read();
+  assert.equal(both.deleted.size, 1, 'ключ B с прежним ключом A читает старые записи');
+  await jB.record({ kind: 'account_deleted', idHash: sha('c'), at: T0 + 2 });
+  await assert.rejects(readLedger(dest, keyA), (e: any) => e.code === 'ledger_integrity', 'новая запись ключом A не читается: она записана ключом B');
+  await assert.rejects(readLedger(dest, keyB), (e: any) => e.code === 'ledger_integrity', 'старые записи ключом B одним не читаются');
+  assert.equal((await readLedger(dest, [keyB, keyA])).deleted.size, 2);
+  // a third, unrelated key reads nothing
+  await assert.rejects(readLedger(dest, [crypto.randomBytes(32)]), (e: any) => e.code === 'ledger_integrity');
+});
+
+test('H3 ключи: ротация переписывает состояние новым ключом, проверяет чтением и только потом (по просьбе) убирает старые объекты', async () => {
+  const dir = tmp('vnuchok-rot-');
+  const dest = new LocalDirectoryDestination(dir, {});
+  const keyA = crypto.randomBytes(32);
+  const keyB = crypto.randomBytes(32);
+  const jA = new DeletionJournal(dest, keyA);
+  for (let i = 0; i < 4; i++) await jA.record({ kind: 'account_deleted', idHash: sha(`d${i}`), at: T0 + i });
+  await jA.record({ kind: 'health_consent_revoked', idHash: sha('r'), at: T0 + 9 });
+  const before = await jA.read();
+
+  const jB = new DeletionJournal(dest, keyB, [keyA]);
+  const keep = await rotateJournal(jB);
+  assert.equal(keep.verified, true);
+  assert.equal(keep.eventsRewritten, 5);
+  assert.equal(keep.removed, 0, 'без --remove-old ничего не удаляется');
+  assert.equal(keep.oldObjects.length, 5);
+
+  const gone = await rotateJournal(jB, { removeOld: true });
+  assert.equal(gone.verified, true);
+  assert.ok(gone.removed >= 5);
+  // Now the NEW key alone reads the same state: the old key is no longer needed.
+  const onlyNew = await new DeletionJournal(dest, keyB).read();
+  assert.deepEqual([...onlyNew.deleted].sort(), [...before.deleted].sort());
+  assert.deepEqual([...onlyNew.revoked], [...before.revoked]);
+});
+
+test('H3 ключи: прежний ключ, совпадающий с текущим, с ключом копий или некорректный, — отказ; отпечатки не раскрывают ключ', () => {
+  const dir = tmp('vnuchok-rot-cfg-');
+  const cur = crypto.randomBytes(32).toString('hex');
+  const old = crypto.randomBytes(32).toString('hex');
+  const base = { DELETION_LEDGER_KEY: cur, DELETION_LEDGER_TARGET: 'dir', DELETION_LEDGER_DIR: dir, BACKUP_ALLOW_SAME_DISK: '1' };
+  const ok = loadDeletionJournal({ ...base, DELETION_LEDGER_KEY_PREVIOUS: old });
+  assert.equal(ok.mode, 'enabled');
+  const fp = (ok as any).journal.keyFingerprints();
+  assert.equal(fp.previous.length, 1);
+  assert.ok(![cur, old].some((k) => JSON.stringify(fp).includes(k.slice(0, 12))), 'отпечаток не содержит ключа');
+  assert.equal(fp.current, ledgerKeyFingerprint(Buffer.from(cur, 'hex')));
+  assert.throws(() => loadDeletionJournal({ ...base, DELETION_LEDGER_KEY_PREVIOUS: cur }), (e: any) => e.code === 'ledger_key_duplicate');
+  assert.throws(() => loadDeletionJournal({ ...base, DELETION_LEDGER_KEY_PREVIOUS: old, BACKUP_ENCRYPTION_KEY: old }), (e: any) => e.code === 'ledger_key_shared');
+  assert.throws(() => loadDeletionJournal({ ...base, DELETION_LEDGER_KEY_PREVIOUS: 'short' }), (e: any) => e.code === 'bad_key');
+});
+
+test('H3 аварийное восстановление: копия журнала на другом диске, проверка чтением, повтор безопасен, порча копии замечается', async () => {
+  const j = makeJournal();
+  for (let i = 0; i < 3; i++) await j.journal.record({ kind: 'account_deleted', idHash: sha(`m${i}`), at: T0 + i });
+  await j.journal.record({ kind: 'health_consent_revoked', idHash: sha('mr'), at: T0 + 7 });
+  const mirrorDir = tmp('vnuchok-mirror-');
+  const mirror = new LocalDirectoryDestination(mirrorDir, {});
+  const first = await mirrorJournal(j.journal, mirror);
+  assert.deepEqual([first.objects, first.copied, first.alreadyThere, first.verified], [4, 4, 0, true]);
+  // The copy is a complete, independent journal: the same key reads the same state from it alone.
+  const fromCopy = await new DeletionJournal(mirror, j.key).read();
+  assert.deepEqual([...fromCopy.deleted].sort(), [...(await j.journal.read()).deleted].sort());
+  // New events are added incrementally; repeating changes nothing.
+  await j.journal.record({ kind: 'account_deleted', idHash: sha('m9'), at: T0 + 20 });
+  const second = await mirrorJournal(j.journal, mirror);
+  assert.deepEqual([second.copied, second.alreadyThere], [1, 4]);
+  assert.equal((await mirrorJournal(j.journal, mirror)).copied, 0);
+  // Damage in the copy is detected, not copied over silently.
+  const f = fs.readdirSync(mirrorDir).find((n) => n.endsWith('.vndl'))!;
+  const buf = fs.readFileSync(path.join(mirrorDir, f));
+  buf[buf.length - 1] ^= 0xff;
+  fs.writeFileSync(path.join(mirrorDir, f), buf);
+  await assert.rejects(mirrorJournal(j.journal, mirror), (e: any) => e.code === 'ledger_integrity');
+});
+
+test('H3 аварийное восстановление: потеряли каталог журнала — копия и ключ возвращают его целиком, и удалённые аккаунты снова защищены', async () => {
+  const j = makeJournal();
+  const ids = ['x1', 'x2', 'x3'].map((n) => `usr_${n}`);
+  for (const id of ids) await j.journal.record({ kind: 'account_deleted', idHash: sha(id), at: T0 });
+  const mirror = new LocalDirectoryDestination(tmp('vnuchok-mirror-'), {});
+  await mirrorJournal(j.journal, mirror);
+  // The disk with the journal is lost.
+  for (const f of fs.readdirSync(j.dir)) fs.rmSync(path.join(j.dir, f));
+  assert.equal((await new DeletionJournal(j.dest, j.key).read()).deleted.size, 0, 'precondition: журнал потерян');
+  // Copy back from the second location; nothing but the key is needed.
+  const back = await mirrorJournal(new DeletionJournal(mirror, j.key), j.dest);
+  assert.deepEqual([back.objects, back.copied, back.verified], [3, 3, true]);
+  const restored = await new DeletionJournal(j.dest, j.key).read();
+  for (const id of ids) assert.equal(restored.deleted.get(sha(id)), T0);
+});
+
+test('H3 ротация: если результат не подтверждается чтением (например, список объектов отстаёт), старые объекты НЕ удаляются', async () => {
+  const dir = tmp('vnuchok-rot-');
+  const inner = new LocalDirectoryDestination(dir, {});
+  const keyA = crypto.randomBytes(32);
+  const keyB = crypto.randomBytes(32);
+  const jA = new DeletionJournal(inner, keyA);
+  for (let i = 0; i < 3; i++) await jA.record({ kind: 'account_deleted', idHash: sha(`z${i}`), at: T0 + i });
+  // A storage whose listing does not yet show the 2nd object written during the rotation (eventual consistency).
+  let puts = 0;
+  const hidden = new Set<string>();
+  const lagging: BackupDestination = {
+    describe: () => inner.describe(),
+    get: (n) => inner.get(n),
+    remove: (n) => inner.remove(n),
+    put: async (n, d) => {
+      puts++;
+      if (puts === 2) hidden.add(n);
+      return inner.put(n, d);
+    },
+    list: async () => (await inner.list()).filter((o) => !hidden.has(o.name)),
+  };
+  const jB = new DeletionJournal(lagging, keyB, [keyA]);
+  const report = await rotateJournal(jB, { removeOld: true });
+  assert.equal(report.verified, false, 'результат не подтвердился');
+  assert.equal(report.removed, 0, 'старые объекты не тронуты');
+  assert.equal(fs.readdirSync(dir).filter((n) => n.endsWith('.vndl')).length, 3 + 3, 'старые 3 + новые 3 на месте');
+  // The state is still fully readable (old objects are intact).
+  assert.equal((await new DeletionJournal(inner, keyB, [keyA]).read()).deleted.size, 3);
+});
+
+test('H3 аварийное восстановление: копия, не совпавшая с оригиналом, не выдаётся за верную', async () => {
+  const j = makeJournal();
+  await j.journal.record({ kind: 'account_deleted', idHash: sha('only-in-original'), at: T0 });
+  const srcName = fs.readdirSync(j.dir).find((n) => n.endsWith('.vndl'))!;
+  // The target already holds an object with the SAME NAME but other content (valid under the key): it is not overwritten
+  // and the copy therefore does not match the original — which must be reported.
+  const targetDir = tmp('vnuchok-mirror-bad-');
+  const target = new LocalDirectoryDestination(targetDir, {});
+  const tmpName = await recordLedgerEvent(target, j.key, { kind: 'account_deleted', idHash: sha('something-else'), at: T0 }, T0);
+  fs.renameSync(path.join(targetDir, tmpName), path.join(targetDir, srcName));
+  await assert.rejects(mirrorJournal(j.journal, target), (e: any) => e.code === 'mirror_mismatch');
+});

@@ -334,6 +334,17 @@ async function tryRestoreFromSealedToken(
     recoveryStats.sealedTokenRejected += 1;
     return null;
   }
+  // The database may have lost its tombstones together with the account (that is exactly when this path is used): the
+  // deletion journal, kept outside the database, still knows. If it cannot be read, refuse — never guess (audit H3).
+  try {
+    if (await deletionRuntime?.isAccountDeleted(sha256Hex(payload.id))) {
+      recoveryStats.sealedTokenRejected += 1;
+      return null;
+    }
+  } catch {
+    recoveryStats.sealedTokenRejected += 1;
+    return null;
+  }
   if (!verifyPasswordHash(password, payload.salt, payload.passwordHash)) {
     return null;
   }
@@ -1368,6 +1379,26 @@ app.delete('/api/auth/account', ah(async (req: Request, res: Response) => {
   if (!user) {
     return res.status(401).json({ error: 'unauthorized' });
   }
+  // Deleting an account cannot be undone, so a stolen or forgotten signed-in session is not enough: the person confirms with
+  // the password (and a code from the authenticator or a backup code when two-factor is on).
+  if (!checkRateLimit(`account-delete:${user.id}`, 5, 15 * 60 * 1000)) {
+    return res.status(429).json({ error: 'rate_limited', message: 'Слишком много попыток подтверждения. Подождите 15 минут.' });
+  }
+  const { password: confirmPassword, code: confirmCode } = req.body || {};
+  if (typeof confirmPassword !== 'string' || !confirmPassword) {
+    return res.status(400).json({ error: 'reauth_required', message: 'Для удаления аккаунта введите пароль.' });
+  }
+  if (!verifyPasswordHash(confirmPassword, user.salt, user.passwordHash)) {
+    return res.status(403).json({ error: 'wrong_password', message: 'Неверный пароль. Аккаунт не удалён.' });
+  }
+  if (user.twoFactorEnabled && user.twoFactorSecret) {
+    if (typeof confirmCode === 'undefined' || confirmCode === null || confirmCode === '') {
+      return res.status(400).json({ error: 'two_factor_required', message: 'Введите код из приложения-аутентификатора или резервный код.' });
+    }
+    if (!checkSecondFactor(user.twoFactorSecret, user.twoFactorBackupCodes, confirmCode).ok) {
+      return res.status(403).json({ error: 'invalid_2fa_code', message: 'Код не подошёл. Аккаунт не удалён.' });
+    }
+  }
   // Write-ahead (audit H3, D-08): the deletion is written to the journal FIRST and read back. If that fails,
   // nothing is deleted. Then one atomic database operation removes the account, sessions, conversations, family
   // links, video rooms and the health diary, and a tombstone prevents restoring the id with a recovery token.
@@ -1389,6 +1420,7 @@ app.delete('/api/auth/account', ah(async (req: Request, res: Response) => {
       message: 'Удаление начато, но не завершено. Оно будет завершено автоматически; можно повторить запрос.',
     });
   }
+  deletionRuntime?.afterEvent();
   res.clearCookie('vnuchok_session');
   return res.json({ status: 'deleted' });
 }));
@@ -1940,7 +1972,7 @@ app.post('/api/suggestions/claim-admin', ah(async (req: Request, res: Response) 
   if (!current) {
     return res.status(404).json({ error: 'user_not_found' });
   }
-  recordPlatformEvent('system_info', `Подтверждены права администратора для пользователя ${current.username}`, '/api/suggestions/claim-admin');
+  recordPlatformEvent('system_info', `Подтверждены права администратора`, '/api/suggestions/claim-admin');
   return res.json({ status: 'ok', user: serializePublicUser(current) });
 }));
 
@@ -2266,6 +2298,7 @@ app.delete('/api/health-diary', ah(async (req: Request, res: Response) => {
   if (revoked === 'not_found') {
     return res.status(404).json({ error: 'user_not_found' });
   }
+  deletionRuntime?.afterEvent();
   return res.json({ status: 'deleted', consent: false });
 }));
 

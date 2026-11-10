@@ -50,7 +50,7 @@ import type {
   StoredUser,
   StoredVideoRoom,
 } from './types.ts';
-import { emptyImportReport } from './types.ts';
+import { emptyImportReport, DELETED_AUTHOR_NAME } from './types.ts';
 
 const hashToken = (t: string) => crypto.createHash('sha256').update(t, 'utf8').digest('hex');
 const isSeed = (id: string) => id.startsWith('sug_seed_');
@@ -155,6 +155,10 @@ export class PostgresStore implements Store {
     await this.tx(async (c) => {
       // Sessions, challenges, conversations, family links, rooms and the health diary are removed
       // by ON DELETE CASCADE; suggestions keep the text with user_id set to NULL.
+      // Private tickets go with the account; public suggestions stay without the name and the screenshot (the foreign key
+      // then unlinks them from the account).
+      await c.query(`DELETE FROM ${this.t('suggestions')} WHERE user_id = $1 AND is_private_ticket IS TRUE`, [id]);
+      await c.query(`UPDATE ${this.t('suggestions')} SET author_name = $2, screenshot_data_url = NULL WHERE user_id = $1`, [id, DELETED_AUTHOR_NAME]);
       await c.query(`DELETE FROM ${this.t('users')} WHERE id = $1`, [id]);
       await c.query(
         `INSERT INTO ${this.t('account_tombstones')} (id_hash, deleted_at) VALUES ($1, $2) ON CONFLICT (id_hash) DO NOTHING`,

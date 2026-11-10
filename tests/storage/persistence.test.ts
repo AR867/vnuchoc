@@ -129,7 +129,7 @@ test('дневник здоровья: только с согласия, тол�
     assert.equal((await api(s, 'GET', '/api/health-diary')).status, 401);
     const bad = await api(s, 'PUT', '/api/health-diary', { bloodPressure: [{ no: 'id' }], medications: [] }, a.token);
     assert.equal(bad.status, 400);
-    await api(s, 'DELETE', '/api/auth/account', undefined, a.token);
+    await api(s, 'DELETE', '/api/auth/account', { password: 'diary-pass-1' }, a.token);
     const a2 = await register(s, testName('Тест Дневник В'), 'diary-pass-3');
     assert.equal((await api(s, 'GET', '/api/health-diary', undefined, a2.token)).body.stored, false);
   } finally {

@@ -154,6 +154,14 @@ export interface HealthDiaryRecord {
   updatedAt: number;
 }
 
+/**
+ * What a ticket shows as its author once the person deleted the account.
+ *  - PRIVATE tickets (a person writing to support) are deleted with the account: their text is personal data.
+ *  - PUBLIC suggestions stay (other people may rely on them) but lose the link, the name and the screenshot. Words the
+ *    person typed inside the text itself cannot be scrubbed automatically — the privacy text says so.
+ */
+export const DELETED_AUTHOR_NAME = 'Удалённый пользователь';
+
 export interface TombstoneRecord {
   idHash: string;
   deletedAt: number;

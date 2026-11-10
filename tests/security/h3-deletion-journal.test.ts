@@ -18,6 +18,7 @@ import {
   randomSecret,
   makeDataDir,
   readUsers,
+  wipeTombstones,
   type TestServer,
 } from './harness.ts';
 import { LocalDirectoryDestination } from '../../server/backup/destinations.ts';
@@ -103,7 +104,7 @@ test('H3: удаление аккаунта записывается в журн
   try {
     const u = await register(s, testName('Тест Журнал Маршрут'), 'journal-pass-1');
     const bystander = await register(s, testName('Тест Рядом'), 'journal-pass-2');
-    const r = await api(s, 'DELETE', '/api/auth/account', undefined, u.token);
+    const r = await api(s, 'DELETE', '/api/auth/account', { password: 'journal-pass-1' }, u.token);
     assert.equal(r.status, 200);
     const state = await ledger(j);
     assert.ok(state.deleted.has(sha(u.user.id)), 'the journal knows the deletion');
@@ -130,7 +131,7 @@ test('H3: журнал недоступен — 503, аккаунт и днев�
     // The journal storage disappears (disk unmounted, bucket unreachable …).
     const hidden = `${j.dir}.away`;
     fs.renameSync(j.dir, hidden);
-    const del = await api(s, 'DELETE', '/api/auth/account', undefined, u.token);
+    const del = await api(s, 'DELETE', '/api/auth/account', { password: 'journal-pass-3' }, u.token);
     assert.equal(del.status, 503);
     assert.equal(del.body.error, 'deletion_journal_unavailable');
     assert.match(del.body.message, /Ничего не удалено/);
@@ -144,7 +145,7 @@ test('H3: журнал недоступен — 503, аккаунт и днев�
 
     fs.renameSync(hidden, j.dir);
     assert.equal((await api(s, 'DELETE', '/api/health-diary', undefined, u.token)).status, 200);
-    assert.equal((await api(s, 'DELETE', '/api/auth/account', undefined, u.token)).status, 200);
+    assert.equal((await api(s, 'DELETE', '/api/auth/account', { password: 'journal-pass-3' }, u.token)).status, 200);
     const state = await ledger(j);
     assert.ok(state.deleted.has(sha(u.user.id)) && state.revoked.has(sha(u.user.id)));
   } finally {
@@ -209,4 +210,93 @@ test('H3: по журналу «ожидает» больше аккаунтов
   assert.match(out, /ожидает удаления 3/);
   const users = await readUsers(dataDir);
   for (const p of people) assert.ok(users[p.user.id], 'nobody was deleted by the refused start');
+});
+
+// ---------------------------- alternative paths: no way around the journal ----------------------------
+
+/** Registers an account (keeping the sealed recovery token a browser would keep), deletes it, and forgets the tombstone. */
+async function deletedAccountWithLostTombstone(s: TestServer, password: string) {
+  const u = await register(s, testName('Тест Токен'), password);
+  assert.ok(u.recoveryToken, 'сервер выдал защищённый токен восстановления');
+  assert.equal((await api(s, 'DELETE', '/api/auth/account', { password }, u.token)).status, 200);
+  assert.equal((await readUsers(s.dataDir))[u.user.id], undefined);
+  await wipeTombstones(s.dataDir); // the database lost its tombstones — exactly the situation the token path exists for
+  return u;
+}
+
+test('H3: удалённый аккаунт не воскресает по старому токену восстановления, даже если база потеряла «надгробия»', async () => {
+  const j = newJournal();
+  const s = await startServer({ sessionSecret: randomSecret(), extraEnv: j.env });
+  try {
+    const u = await deletedAccountWithLostTombstone(s, 'journal-pass-t1');
+    const r = await api(s, 'POST', '/api/auth/login', { username: u.user.username, password: 'journal-pass-t1', recoveryToken: u.recoveryToken });
+    assert.equal(r.status, 401, 'вход по токену отклонён');
+    assert.equal((await readUsers(s.dataDir))[u.user.id], undefined, 'аккаунт не создан заново');
+  } finally {
+    await s.stop();
+  }
+});
+
+test('H3 (контроль): без журнала тот же сценарий воскрешает аккаунт — именно эту дыру закрывает журнал', async () => {
+  const s = await startServer({ sessionSecret: randomSecret() }); // journal deliberately off
+  try {
+    const u = await deletedAccountWithLostTombstone(s, 'journal-pass-t2');
+    const r = await api(s, 'POST', '/api/auth/login', { username: u.user.username, password: 'journal-pass-t2', recoveryToken: u.recoveryToken });
+    assert.equal(r.status, 200, 'без журнала удалённый аккаунт вернулся (поэтому production без журнала не запускается)');
+  } finally {
+    await s.stop();
+  }
+});
+
+test('H3: если журнал нельзя прочитать, восстановление по токену отклоняется (закрытым способом)', async () => {
+  const j = newJournal();
+  const s = await startServer({ sessionSecret: randomSecret(), extraEnv: j.env });
+  try {
+    // A live account that vanished from storage (not deleted by the person), with its sealed token.
+    const u = await register(s, testName('Тест Потеря'), 'journal-pass-t3');
+    const { simulateAccountLoss } = await import('./harness.ts');
+    await simulateAccountLoss(s.dataDir, u.user.id);
+    const hidden = `${j.dir}.away`;
+    fs.renameSync(j.dir, hidden);
+    const refused = await api(s, 'POST', '/api/auth/login', { username: u.user.username, password: 'journal-pass-t3', recoveryToken: u.recoveryToken });
+    assert.equal(refused.status, 401, 'журнал недоступен — не гадаем, не восстанавливаем');
+    assert.equal((await readUsers(s.dataDir))[u.user.id], undefined);
+    fs.renameSync(hidden, j.dir);
+    const ok = await api(s, 'POST', '/api/auth/login', { username: u.user.username, password: 'journal-pass-t3', recoveryToken: u.recoveryToken });
+    assert.equal(ok.status, 200, 'журнал вернулся — обычная потеря данных по-прежнему восстанавливается');
+  } finally {
+    await s.stop();
+  }
+});
+
+// ---------------------------- disaster recovery: the server keeps a second copy itself ----------------------------
+
+test('H3: сервер сам ведёт вторую копию журнала (после удаления и отзыва согласия), копия читается тем же ключом', async () => {
+  const j = newJournal();
+  const mirrorDir = tmp('vnuchok-e2e-mirror-');
+  const s = await startServer({ sessionSecret: randomSecret(), extraEnv: { ...j.env, DELETION_LEDGER_MIRROR_DIR: mirrorDir } });
+  try {
+    const u = await register(s, testName('Тест Копия Журнала'), 'journal-pass-mir');
+    await api(s, 'POST', '/api/health-diary/consent', { version: HEALTH_DIARY_CONSENT_VERSION }, u.token);
+    assert.equal((await api(s, 'DELETE', '/api/health-diary', undefined, u.token)).status, 200);
+    const count = (d: string) => fs.readdirSync(d).filter((n) => n.endsWith('.vndl')).length;
+    for (let i = 0; i < 40 && count(mirrorDir) < 1; i++) await new Promise((r) => setTimeout(r, 100));
+    assert.equal(count(mirrorDir), 1, 'отзыв согласия сразу попал в копию (до удаления аккаунта)');
+    assert.equal((await api(s, 'DELETE', '/api/auth/account', { password: 'journal-pass-mir' }, u.token)).status, 200);
+    for (let i = 0; i < 40 && count(mirrorDir) < 2; i++) await new Promise((r) => setTimeout(r, 100));
+    assert.equal(count(j.dir), 2, 'в журнале два события');
+    assert.equal(count(mirrorDir), 2, 'копия догнала журнал');
+    const fromCopy = await readLedger(new LocalDirectoryDestination(mirrorDir, {}), Buffer.from(j.key, 'hex'));
+    assert.ok(fromCopy.deleted.has(sha(u.user.id)) && fromCopy.revoked.has(sha(u.user.id)), 'копия содержит оба события');
+  } finally {
+    await s.stop();
+  }
+});
+
+test('H3: копия журнала в том же каталоге, что и сам журнал, или в недоступном месте — отказ запуска', async () => {
+  const j = newJournal();
+  const same = await expectStartupFailure({ sessionSecret: randomSecret(), env: { ...j.env, DELETION_LEDGER_MIRROR_DIR: j.dir } });
+  assert.match(same, /DELETION_LEDGER_MIRROR_DIR/);
+  const missing = await expectStartupFailure({ sessionSecret: randomSecret(), env: { ...j.env, DELETION_LEDGER_MIRROR_DIR: path.join(os.tmpdir(), 'no-such-dir-' + crypto.randomBytes(4).toString('hex')) } });
+  assert.match(missing, /DELETION_LEDGER_MIRROR_DIR/);
 });

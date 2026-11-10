@@ -54,6 +54,9 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   } = useAuth();
   const { playClickSound, settings, updateSettings } = useSettings();
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
+  const [deletePassword, setDeletePassword] = useState('');
+  const [deleteCode, setDeleteCode] = useState('');
+  const [deleteError, setDeleteError] = useState('');
   const [deleting, setDeleting] = useState(false);
   const [deletedSuccess, setDeletedSuccess] = useState(false);
 
@@ -292,13 +295,33 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
 
   const handleConfirmDelete = async () => {
     playClickSound();
-    setDeleting(true);
-    const success = await deleteAccount();
-    setDeleting(false);
-    setConfirmDeleteOpen(false);
-    if (success) {
-      setDeletedSuccess(true);
+    setDeleteError('');
+    if (!deletePassword) {
+      setDeleteError('Введите пароль от аккаунта, чтобы подтвердить удаление.');
+      return;
     }
+    setDeleting(true);
+    const result = await deleteAccount(deletePassword, deleteCode.trim() || undefined);
+    setDeleting(false);
+    if (result.ok) {
+      setConfirmDeleteOpen(false);
+      setDeletePassword('');
+      setDeleteCode('');
+      setDeletedSuccess(true);
+      return;
+    }
+    // The dialog stays open with an honest reason; nothing was deleted.
+    const messages: Record<string, string> = {
+      wrong_password: 'Неверный пароль. Аккаунт не удалён.',
+      reauth_required: 'Введите пароль от аккаунта, чтобы подтвердить удаление.',
+      two_factor_required: 'Введите код из приложения-аутентификатора или резервный код.',
+      invalid_2fa_code: 'Код не подошёл. Аккаунт не удалён.',
+      rate_limited: 'Слишком много попыток. Подождите 15 минут.',
+      deletion_journal_unavailable: 'Сейчас не удаётся надёжно удалить аккаунт. Ничего не удалено — попробуйте позже.',
+      deletion_incomplete: 'Удаление начато, но не завершено. Оно будет завершено автоматически; можно повторить.',
+      network: 'Нет связи с сервером. Аккаунт не удалён.',
+    };
+    setDeleteError(messages[result.error || ''] || result.message || 'Не удалось удалить аккаунт. Аккаунт не изменён.');
   };
 
   const displayName = user ? user.username : 'Гостевой профиль';
@@ -1114,6 +1137,37 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             <p className="text-base text-slate-700 dark:text-slate-300 leading-relaxed">
               Ваша учётная запись <strong>{user.username}</strong>, все сохранённые в избранном инструкции и история диалогов с Винни будут <strong>безвозвратно стёрты с сервера</strong>.
             </p>
+
+            <div className="space-y-3">
+              <label className="block text-base font-bold text-slate-900 dark:text-slate-100">
+                Пароль от аккаунта
+                <input
+                  type="password"
+                  autoComplete="current-password"
+                  value={deletePassword}
+                  onChange={(e) => setDeletePassword(e.target.value)}
+                  className="mt-1 w-full rounded-2xl border-2 border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 px-4 py-3 text-base"
+                />
+              </label>
+              {user.twoFactorEnabled && (
+                <label className="block text-base font-bold text-slate-900 dark:text-slate-100">
+                  Код из приложения-аутентификатора (или резервный код)
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    autoComplete="one-time-code"
+                    value={deleteCode}
+                    onChange={(e) => setDeleteCode(e.target.value)}
+                    className="mt-1 w-full rounded-2xl border-2 border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 px-4 py-3 text-base"
+                  />
+                </label>
+              )}
+              {deleteError && (
+                <p role="alert" className="text-base font-bold text-red-700 dark:text-red-300" data-testid="delete-error">
+                  {deleteError}
+                </p>
+              )}
+            </div>
 
             <div className="flex flex-col sm:flex-row gap-3 pt-2">
               <button

@@ -48,7 +48,7 @@ interface AuthContextValue {
   toggleFavorite: (instructionId: string) => Promise<void>;
   isFavorite: (instructionId: string) => boolean;
   favorites: string[];
-  deleteAccount: () => Promise<boolean>;
+  deleteAccount: (password: string, code?: string) => Promise<{ ok: boolean; error?: string; message?: string }>;
   syncProfile: (payload: {
     settings?: Record<string, any>;
     completedLessons?: string[];
@@ -237,10 +237,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return guestFavorites.includes(instructionId);
   };
 
-  const deleteAccount = async () => {
+  const deleteAccount = async (password: string, code?: string) => {
     const deletedUserId = user?.id;
-    const ok = await api.deleteAccount(user?.username);
-    if (ok) {
+    const result = await api.deleteAccount(user?.username, password, code);
+    if (result.ok) {
       // The account's health diary is removed from this device as well (the server copy goes with the account).
       if (deletedUserId) {
         try {
@@ -251,7 +251,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
       setUser(null);
     }
-    return ok;
+    return result;
   };
 
   const favorites = user ? user.favorites || [] : guestFavorites;

@@ -258,6 +258,15 @@ export async function simulateAccountLoss(dataDir: string, userId: string) {
   await testPool().query(`DELETE FROM "${dataDir}".users WHERE id = $1`, [userId]);
 }
 
+/** Simulates a database that lost its deletion tombstones (a reset, a restore without them): test setup only. */
+export async function wipeTombstones(dataDir: string) {
+  if (!isPostgres()) {
+    fs.writeFileSync(path.join(dataDir, 'account_tombstones.json'), '[]');
+    return;
+  }
+  await testPool().query(`DELETE FROM "${dataDir}".account_tombstones`);
+}
+
 /** Changes the stored username of a record directly in storage (test setup only). */
 export async function renameStoredUser(dataDir: string, userId: string, newName: string) {
   if (!isPostgres()) {

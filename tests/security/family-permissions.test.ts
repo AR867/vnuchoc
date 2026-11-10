@@ -98,15 +98,16 @@ test('B-07: семейная связь не даёт доступа к днев
   const { primary, helper, linkId } = await pair();
   assert.equal((await grant(primary.token, linkId, { allowShareInstructions: true, allowSendTips: true, allowSharedReminders: true })).status, 200, 'даже все права семьи — не доступ к данным');
   assert.equal((await api(s, 'POST', '/api/health-diary/consent', { version: HEALTH_DIARY_CONSENT_VERSION }, primary.token)).status, 200);
-  const reading = { id: 'bp1', systolic: 150, diastolic: 95, pulse: 80, dateLabel: 'тест', timestamp: Date.now() };
+  const marker = `bp-secret-${randomSecret(6)}`;
+  const reading = { id: marker, systolic: 150, diastolic: 95, pulse: 80, dateLabel: 'тест', timestamp: Date.now() };
   assert.equal((await api(s, 'PUT', '/api/health-diary', { bloodPressure: [reading], medications: [] }, primary.token)).status, 200);
   await api(s, 'POST', '/api/chat/conversations', { id: 'conv-private-1', title: 'Личный разговор', messages: [{ role: 'user', text: 'секрет-тест', timestamp: 1 }], updatedAt: 1 }, primary.token);
 
   const theirs = await api(s, 'GET', '/api/health-diary', undefined, helper.token);
   assert.equal(theirs.body.consent, false, 'у помощника своё (пустое) состояние, не основного человека');
-  assert.ok(!JSON.stringify(theirs.body).includes('150'));
+  assert.ok(!JSON.stringify(theirs.body).includes(marker));
   const asOther = await api(s, 'GET', `/api/health-diary?userId=${primary.user.id}`, undefined, helper.token);
-  assert.ok(!JSON.stringify(asOther.body).includes('150'), 'параметр с чужим идентификатором ничего не открывает');
+  assert.ok(!JSON.stringify(asOther.body).includes(marker), 'параметр с чужим идентификатором ничего не открывает');
   const convs = await api(s, 'GET', '/api/chat/conversations', undefined, helper.token);
   assert.ok(!JSON.stringify(convs.body).includes('секрет-тест'));
   // The primary person's own data is intact.

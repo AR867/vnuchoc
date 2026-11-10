@@ -196,7 +196,7 @@ test('токен восстановления не перезаписывает 
 test('удалённый аккаунт нельзя «воскресить» токеном восстановления', async () => {
   const name = testName('Тест Удал');
   const reg = await register(server, name, 'delete-pass-1');
-  const del = await api(server, 'DELETE', '/api/auth/account', undefined, reg.token);
+  const del = await api(server, 'DELETE', '/api/auth/account', { password: 'delete-pass-1' }, reg.token);
   assert.equal(del.status, 200);
   const r = await api(server, 'POST', '/api/auth/login', { username: name, password: 'delete-pass-1', recoveryToken: reg.recoveryToken });
   assert.equal(r.status, 401);

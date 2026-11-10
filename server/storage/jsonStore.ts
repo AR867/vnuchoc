@@ -32,7 +32,7 @@ import type {
   StoredVideoRoom,
   TombstoneRecord,
 } from './types.ts';
-import { emptyImportReport } from './types.ts';
+import { emptyImportReport, DELETED_AUTHOR_NAME } from './types.ts';
 
 export class StorageCorruptedError extends Error {
   constructor(file: string) {
@@ -191,6 +191,7 @@ export class JsonStore implements Store {
     t.push({ idHash: tombstoneHash, deletedAt: Date.now() });
     this.write('account_tombstones.json', t.slice(-50000));
     this.write('video_rooms.json', this.rooms().filter((r) => r.hostUserId !== id));
+    this.anonymizeTickets((uid) => uid === id);
     this.write('conversations.json', this.conversations().filter((c) => c.userId !== id));
     this.write('family.json', this.family().filter((l) => l.primaryUserId !== id && l.helperUserId !== id));
     const diaries = this.diaries();
@@ -205,6 +206,29 @@ export class JsonStore implements Store {
 
   async isTombstoned(idHash: string) {
     return this.tombstones().some((t) => t.idHash === idHash);
+  }
+
+  /** Private tickets of a deleted person are removed; public suggestions lose the link, the name and the screenshot. */
+  private anonymizeTickets(isGone: (userId: string) => boolean): number {
+    const all = this.suggestions();
+    let n = 0;
+    const kept = all.filter((t) => {
+      if (typeof t.userId === 'string' && isGone(t.userId) && t.isPrivateTicket === true) {
+        n++;
+        return false;
+      }
+      return true;
+    });
+    for (const t of kept) {
+      if (typeof t.userId === 'string' && isGone(t.userId)) {
+        delete t.userId;
+        delete t.screenshotDataUrl;
+        t.authorName = DELETED_AUTHOR_NAME;
+        n++;
+      }
+    }
+    if (n) this.write('suggestions.json', kept);
+    return n;
   }
 
   async findUserIdsByIdHashes(idHashes: ReadonlySet<string>) {
@@ -223,6 +247,7 @@ export class JsonStore implements Store {
         this.write(name, kept);
       }
     };
+    leftovers += this.anonymizeTickets((uid) => gone(uid));
     filter('video_rooms.json', this.rooms(), (r) => gone(r.hostUserId));
     filter('conversations.json', this.conversations(), (c) => gone(c.userId));
     filter('family.json', this.family(), (l) => gone(l.primaryUserId) || gone(l.helperUserId));

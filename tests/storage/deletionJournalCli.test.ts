@@ -104,5 +104,29 @@ test('H3 CLI: restore без журнала запрещён, с журнало�
     assert.match(raised.out, /--confirm/);
     const noJournal = cli('scripts/deletion-journal.ts', ['status'], { ...baseEnv, VNUCHOK_DATA_DIR: dataDir });
     assert.equal(noJournal.code, 1);
+
+    // 6. Key management and disaster recovery from the command line.
+    assert.match(status.out, /"current": "[0-9a-f]{16}"/, 'status shows key fingerprints, never keys');
+    assert.ok(!status.out.includes(journalKey));
+    const copyDir = tmp('vnuchok-cli-copy-');
+    const copied = cli('scripts/deletion-journal.ts', ['copy', `--to-dir=${copyDir}`], { ...baseEnv, ...journalEnv, DELETION_LEDGER_ALLOW_SAME_DISK: '1', VNUCHOK_DATA_DIR: dataDir });
+    assert.equal(copied.code, 0, copied.out);
+    assert.equal(JSON.parse(copied.out).verified, true);
+    assert.equal(fs.readdirSync(copyDir).filter((n) => n.endsWith('.vndl')).length, fs.readdirSync(journalDir).filter((n) => n.endsWith('.vndl')).length);
+    assert.equal(cli('scripts/deletion-journal.ts', ['copy'], { ...baseEnv, ...journalEnv, VNUCHOK_DATA_DIR: dataDir }).code, 1, 'copy needs a target');
+
+    const newKey = crypto.randomBytes(32).toString('hex');
+    const rotEnv = { ...baseEnv, ...journalEnv, DELETION_LEDGER_KEY: newKey, DELETION_LEDGER_KEY_PREVIOUS: journalKey, VNUCHOK_DATA_DIR: dataDir };
+    const wrongKey = cli('scripts/deletion-journal.ts', ['status'], { ...baseEnv, ...journalEnv, DELETION_LEDGER_KEY: newKey, VNUCHOK_DATA_DIR: dataDir });
+    assert.equal(wrongKey.code, 1, 'the new key alone cannot read the old journal');
+    const withPrev = cli('scripts/deletion-journal.ts', ['status'], rotEnv);
+    assert.equal(withPrev.code, 0, withPrev.out);
+    assert.equal(cli('scripts/deletion-journal.ts', ['rotate', '--remove-old'], rotEnv).code, 1, 'removal needs --confirm');
+    const rotated = cli('scripts/deletion-journal.ts', ['rotate', '--remove-old', '--confirm'], rotEnv);
+    assert.equal(rotated.code, 0, rotated.out);
+    assert.equal(JSON.parse(rotated.out).verified, true);
+    const onlyNew = cli('scripts/deletion-journal.ts', ['status'], { ...baseEnv, ...journalEnv, DELETION_LEDGER_KEY: newKey, VNUCHOK_DATA_DIR: dataDir });
+    assert.equal(onlyNew.code, 0, 'after the rotation the new key alone is enough');
+    assert.equal(JSON.parse(onlyNew.out).deletedAccounts, 1);
   })();
 });

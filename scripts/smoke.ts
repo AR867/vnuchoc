@@ -44,7 +44,7 @@ async function main() {
     { name: 'помощник: опасная ситуация → 112/103 без модели', run: async () => { const j: any = await (await json('POST', '/api/chat', { message: 'у меня болит в груди и тяжело дышать' })).json(); expect(j.source === 'safety' && /112/.test(j.answer) && /103/.test(j.answer), 'нет экстренного ответа'); } },
     { name: 'регистрация тестового аккаунта', run: async () => { const r = await json('POST', '/api/auth/register', { username: name, password }); expect(r.status === 200, `регистрация ${r.status}`); const j: any = await r.json(); token = j.token; expect(token, 'нет токена'); } },
     { name: 'вход под тестовым аккаунтом виден в /api/auth/me', run: async () => { const j: any = await (await json('GET', '/api/auth/me', undefined, true)).json(); expect(j.user?.username === name, 'аккаунт не найден'); } },
-    { name: 'удаление тестового аккаунта (через журнал, если он настроен)', run: async () => { const r = await json('DELETE', '/api/auth/account', undefined, true); expect(r.status === 200, `удаление ${r.status} — аккаунт ${name} остался, удалите вручную`); } },
+    { name: 'удаление тестового аккаунта (через журнал, если он настроен)', run: async () => { const r = await json('DELETE', '/api/auth/account', { password }, true); expect(r.status === 200, `удаление ${r.status} — аккаунт ${name} остался, удалите вручную`); } },
     { name: 'после удаления вход невозможен', run: async () => { const r = await json('POST', '/api/auth/login', { username: name, password }); expect(r.status !== 200, 'удалённый аккаунт вошёл'); } },
   ];
   for (const c of checks) {

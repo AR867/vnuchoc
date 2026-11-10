@@ -459,11 +459,12 @@ export const api = {
     }
   },
 
-  async deleteAccount(username?: string): Promise<boolean> {
+  async deleteAccount(username: string | undefined, password: string, code?: string): Promise<{ ok: boolean; error?: string; message?: string }> {
     try {
       const res = await fetch(`${API_BASE}/api/auth/account`, {
         method: 'DELETE',
-        headers: getHeaders(false),
+        headers: getHeaders(true),
+        body: JSON.stringify({ password, ...(code ? { code } : {}) }),
       });
       if (res.ok) {
         setStoredToken(null);
@@ -472,10 +473,12 @@ export const api = {
           removeRecoveryToken(username);
           removeLocalVaultEntry(username);
         }
+        return { ok: true };
       }
-      return res.ok;
+      const data = await res.json().catch(() => ({}));
+      return { ok: false, error: data.error || 'failed', message: data.message };
     } catch (e) {
-      return false;
+      return { ok: false, error: 'network' };
     }
   },
 

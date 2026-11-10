@@ -97,7 +97,7 @@ test('P1.2.1: старую копию можно удалить без согл�
 
   const b = await register(s, testName('Тест Легаси Аккаунт'), 'legacy-pass-5');
   await plantLegacyCopy(b.user.id, [reading('bp-legacy-D', 166)]);
-  assert.equal((await api(s, 'DELETE', '/api/auth/account', undefined, b.token)).status, 200);
+  assert.equal((await api(s, 'DELETE', '/api/auth/account', { password: 'legacy-pass-5' }, b.token)).status, 200);
   assert.equal(await storedDiaryRows(b.user.id), 0);
 });
 

@@ -7,6 +7,9 @@
 import type { Store } from '../storage/types.ts';
 import { DeletionJournal, loadDeletionJournal } from './journal.ts';
 import { reconcileJournal, type ReconcileReport } from './lifecycle.ts';
+import { mirrorJournal, type MirrorReport } from './maintenance.ts';
+import { LocalDirectoryDestination, type BackupDestination } from '../backup/destinations.ts';
+import type { LedgerCache } from '../backup/ledger.ts';
 
 export class StartupRefused extends Error {}
 
@@ -15,10 +18,18 @@ export type JournalMode = 'enabled' | 'off_development' | 'off_explicit';
 export interface JournalRuntime {
   mode: JournalMode;
   journal: DeletionJournal | null;
+  /** Does the journal say this account was deleted? Always false without a journal; throws when the journal is unreadable. */
+  isAccountDeleted(idHash: string): Promise<boolean>;
+  /** Called after a deletion / withdrawal was recorded: refreshes the second copy of the journal, if one is configured. */
+  afterEvent(): void;
   /** Runs one reconcile now (no-op without a journal). Runs never overlap. */
   reconcileNow(): Promise<ReconcileReport | null>;
   stop(): void;
-  status(): { mode: JournalMode; lastReconcile: ReconcileReport | { ok: false; error: string; at: number } | null };
+  status(): {
+    mode: JournalMode;
+    lastReconcile: ReconcileReport | { ok: false; error: string; at: number } | null;
+    mirror: { configured: boolean; last: (MirrorReport & { at: number }) | { ok: false; error: string; at: number } | null };
+  };
 }
 
 export async function startDeletionJournal(opts: {
@@ -49,7 +60,7 @@ export async function startDeletionJournal(opts: {
     if (mode === 'off_explicit') {
       log.warn('[deletion] ВНИМАНИЕ: production запущен БЕЗ журнала удалений (VNUCHOK_ALLOW_NO_DELETION_LEDGER=1). Удалённые аккаунты защищены только копией журнала при резервном копировании.');
     }
-    return { mode, journal: null, reconcileNow: async () => null, stop() {}, status: () => ({ mode, lastReconcile: null }) };
+    return { mode, journal: null, isAccountDeleted: async () => false, afterEvent() {}, reconcileNow: async () => null, stop() {}, status: () => ({ mode, lastReconcile: null, mirror: { configured: false, last: null } }) };
   }
 
   const journal = setup.journal;
@@ -60,6 +71,46 @@ export async function startDeletionJournal(opts: {
     throw new StartupRefused(`Журнал удалений недоступен или повреждён: ${err?.code || ''} ${err?.message || err}`.trim());
   }
 
+  // Optional second copy of the journal on another disk (disaster recovery). A wrong path is a configuration error and stops the
+  // start; a failing copy later is reported (log + admin status) but never blocks deletions: the journal itself is the authority.
+  let mirrorDest: BackupDestination | null = null;
+  const mirrorCache: LedgerCache = new Map();
+  let lastMirror: (MirrorReport & { at: number }) | { ok: false; error: string; at: number } | null = null;
+  if ((env.DELETION_LEDGER_MIRROR_DIR || '').trim()) {
+    try {
+      mirrorDest = new LocalDirectoryDestination(env.DELETION_LEDGER_MIRROR_DIR!.trim(), {
+        protectedDirs: [...(opts.protectedDirs || []), env.DELETION_LEDGER_DIR || ''].filter(Boolean),
+        allowSameDisk: env.DELETION_LEDGER_ALLOW_SAME_DISK === '1' || env.BACKUP_ALLOW_SAME_DISK === '1',
+      });
+    } catch (err: any) {
+      throw new StartupRefused(`Копия журнала удалений (DELETION_LEDGER_MIRROR_DIR) настроена неверно: ${err?.message || err}`);
+    }
+  }
+  let mirroring: Promise<void> | null = null;
+  let mirrorAgain = false;
+  const mirrorNow = (): Promise<void> => {
+    if (!mirrorDest) return Promise.resolve();
+    if (mirroring) {
+      mirrorAgain = true; // an event arrived while copying: copy once more afterwards
+      return mirroring;
+    }
+    mirroring = (async () => {
+      try {
+        do {
+          mirrorAgain = false;
+          const r = await mirrorJournal(journal, mirrorDest!, mirrorCache);
+          lastMirror = { ...r, at: Date.now() };
+        } while (mirrorAgain);
+      } catch (err: any) {
+        lastMirror = { ok: false, error: String(err?.code || 'error'), at: Date.now() };
+        log.error(`[deletion] Копия журнала удалений не обновлена: ${err?.code || ''} ${err?.message || err}`.trim());
+      } finally {
+        mirroring = null;
+      }
+    })();
+    return mirroring;
+  };
+
   const max = Math.max(0, parseInt(env.DELETION_RECONCILE_MAX || '20', 10) || 20);
   let last: ReconcileReport | { ok: false; error: string; at: number } | null = null;
   let running: Promise<ReconcileReport | null> | null = null;
@@ -69,6 +120,7 @@ export async function startDeletionJournal(opts: {
       try {
         const report = await reconcileJournal(opts.store, journal, { maxAccounts: max });
         last = report;
+        void mirrorNow();
         if (report.aborted) {
           log.error(
             `[deletion] ТРЕВОГА: по журналу ожидает удаления ${report.pendingAccounts} аккаунтов (предел ${max}). ` +
@@ -105,5 +157,5 @@ export async function startDeletionJournal(opts: {
   const timer =
     Number.isFinite(minutes) && minutes > 0 ? setInterval(() => void reconcileNow(), Math.max(1, minutes) * 60_000) : null;
   timer?.unref();
-  return { mode: 'enabled', journal, reconcileNow, stop: () => timer && clearInterval(timer), status: () => ({ mode: 'enabled', lastReconcile: last }) };
+  return { mode: 'enabled', journal, isAccountDeleted: (h: string) => journal.isDeleted(h), afterEvent: () => void mirrorNow(), reconcileNow, stop: () => timer && clearInterval(timer), status: () => ({ mode: 'enabled', lastReconcile: last, mirror: { configured: mirrorDest !== null, last: lastMirror } }) };
 }
