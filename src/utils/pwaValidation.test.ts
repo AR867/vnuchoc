@@ -60,12 +60,12 @@ test('HTML head includes PWA meta tags, manifest link and apple touch icon', () 
 });
 
 test('Google Play Store TWA, Capacitor, AssetLinks and Feature Graphic are configured', () => {
-  const twaPath = path.join(projectRoot, 'twa-manifest.json');
+  const twaPath = path.join(projectRoot, 'android', 'twa-manifest.template.json');
   const capPath = path.join(projectRoot, 'capacitor.config.json');
   const assetLinksPath = path.join(projectRoot, 'public', '.well-known', 'assetlinks.json');
   const featureGraphicPath = path.join(projectRoot, 'public', 'play-store-feature-1024x500.png');
 
-  assert.ok(fs.existsSync(twaPath), 'twa-manifest.json must exist for Bubblewrap/PWABuilder');
+  assert.ok(fs.existsSync(twaPath), 'android/twa-manifest.template.json must exist (scripts/android-twa.ts turns it into twa-manifest.json for a real host)');
   assert.ok(fs.existsSync(capPath), 'capacitor.config.json must exist for Capacitor Android build');
   assert.ok(fs.existsSync(assetLinksPath), 'assetlinks.json must exist in public/.well-known/');
   assert.ok(fs.existsSync(featureGraphicPath), 'play-store-feature-1024x500.png must exist in public/');

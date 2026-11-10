@@ -54,6 +54,7 @@ import { startBackupScheduler, type BackupRunStatus } from './server/backup/sche
 import { startDeletionJournal, StartupRefused, type JournalRuntime } from './server/deletion/startup.ts';
 import { deleteAccount, revokeHealthConsent } from './server/deletion/lifecycle.ts';
 import { JournalUnavailableError } from './server/deletion/journal.ts';
+import { buildAssetLinks, buildAasa } from './server/androidLinks.ts';
 import { CACHE_TTL_MS, makeFetchText, newsSourcesFromEnv, refreshNews, toApiResponse, type NewsCache } from './server/news.ts';
 import { HEALTH_DIARY_CONSENT_VERSION } from './src/utils/healthDiary.ts';
 import { isDemoRecordId } from './src/utils/healthDiaryStorage.ts';
@@ -2213,52 +2214,24 @@ app.delete('/api/health-diary', ah(async (req: Request, res: Response) => {
 }));
 
 // ----------------- Google Play TWA Digital Asset Links -----------------
+// Honest by construction (server/androidLinks.ts): only real certificate fingerprints are ever served; with none
+// configured the answer is an empty list («no Android app is linked»), never an invented one.
 app.get('/.well-known/assetlinks.json', (_req: Request, res: Response) => {
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
-  const assetLinksFile = path.join(__dirname, 'public', '.well-known', 'assetlinks.json');
-  if (fs.existsSync(assetLinksFile)) {
-    return res.sendFile(assetLinksFile);
+  let committed: unknown = [];
+  try {
+    committed = JSON.parse(fs.readFileSync(path.join(__dirname, 'public', '.well-known', 'assetlinks.json'), 'utf-8'));
+  } catch {
+    /* no committed file: environment only */
   }
-  return res.json([
-    {
-      relation: ['delegate_permission/common.handle_all_urls'],
-      target: {
-        namespace: 'android_app',
-        package_name: 'ru.vnuchok.app',
-        sha256_cert_fingerprints: [
-          '00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00',
-        ],
-      },
-    },
-  ]);
+  return res.json(buildAssetLinks(process.env, committed));
 });
 
 // ----------------- Apple App Store iOS Universal Links (AASA) -----------------
+// There is no iOS app: without IOS_APP_ID the file is empty instead of naming an invented app id.
 app.get(['/.well-known/apple-app-site-association', '/apple-app-site-association'], (_req: Request, res: Response) => {
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
-  const aasaFile = path.join(__dirname, 'public', '.well-known', 'apple-app-site-association');
-  if (fs.existsSync(aasaFile)) {
-    return res.sendFile(aasaFile);
-  }
-  return res.json({
-    applinks: {
-      apps: [],
-      details: [
-        {
-          appIDs: ['TEAMID.ru.vnuchok.app'],
-          components: [
-            {
-              '/': '/*',
-              comment: 'Открывать все разделы приложения Внучок в iOS-приложении',
-            },
-          ],
-        },
-      ],
-    },
-    webcredentials: {
-      apps: ['TEAMID.ru.vnuchok.app'],
-    },
-  });
+  return res.json(buildAasa(process.env));
 });
 
 // ----------------- Google Play & Apple App Store Privacy Policy & Data Deletion -----------------

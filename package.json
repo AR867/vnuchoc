@@ -19,6 +19,7 @@
     "migrate:json": "node scripts/migrate-json-to-postgres.ts",
     "backup": "node scripts/backup.ts",
     "deletion-journal": "node scripts/deletion-journal.ts",
+    "android:twa": "node scripts/android-twa.ts",
     "stand:synthetic": "node scripts/make-synthetic-data.ts"
   },
   "dependencies": {

@@ -1,19 +1,4 @@
 {
-  "applinks": {
-    "apps": [],
-    "details": [
-      {
-        "appIDs": ["TEAMID.ru.vnuchok.app"],
-        "components": [
-          {
-            "/": "/*",
-            "comment": "Открывать все ссылки сервиса Внучок внутри iOS-приложения"
-          }
-        ]
-      }
-    ]
-  },
-  "webcredentials": {
-    "apps": ["TEAMID.ru.vnuchok.app"]
-  }
+  "applinks": { "apps": [], "details": [] },
+  "webcredentials": { "apps": [] }
 }
