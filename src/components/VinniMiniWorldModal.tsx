@@ -178,7 +178,7 @@ export const VinniMiniWorldModal: React.FC<VinniMiniWorldModalProps> = ({
                       {obj.icon}
                     </div>
                     <div className="min-w-0 flex-1">
-                      <div className="text-[11px] font-bold text-cyan-300/90">
+                      <div className="text-xs font-bold text-cyan-300/90">
                         {obj.positionLabel}
                       </div>
                       <div className="text-sm sm:text-base font-extrabold text-white truncate">
@@ -218,12 +218,12 @@ export const VinniMiniWorldModal: React.FC<VinniMiniWorldModalProps> = ({
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-2xl">{theme.icon}</span>
                     {active ? (
-                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-cyan-400/20 text-cyan-300 text-[10px] font-extrabold">
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-cyan-400/20 text-cyan-300 text-xs font-extrabold">
                         <CheckCircle2 className="w-3 h-3" />
                         Выбрано
                       </span>
                     ) : (
-                      <span className="px-2 py-0.5 rounded-md bg-slate-800 text-slate-400 text-[10px] font-bold">
+                      <span className="px-2 py-0.5 rounded-md bg-slate-800 text-slate-400 text-xs font-bold">
                         {theme.badge}
                       </span>
                     )}
@@ -232,7 +232,7 @@ export const VinniMiniWorldModal: React.FC<VinniMiniWorldModalProps> = ({
                     <div className="text-xs sm:text-sm font-extrabold text-white">
                       {theme.name}
                     </div>
-                    <div className="text-[11px] text-slate-400 line-clamp-2 mt-0.5">
+                    <div className="text-xs text-slate-400 line-clamp-2 mt-0.5">
                       {theme.description}
                     </div>
                   </div>

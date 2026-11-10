@@ -303,6 +303,9 @@ function AppContent() {
   return (
     <div className="min-h-screen overflow-x-hidden bg-[#F4F8FD] dark:bg-[#060E20] text-slate-900 dark:text-slate-100 flex flex-col justify-between selection:bg-sky-200 selection:text-slate-900">
       <div>
+        <a href="#main-content" className="vn-skip-link" onClick={(e) => { e.preventDefault(); const m = document.getElementById("main-content"); m?.focus(); m?.scrollIntoView({ block: "start" }); }}>
+          Перейти к содержимому
+        </a>
         <Header
           currentView={currentView}
           onNavigate={navigateTo}
@@ -315,7 +318,7 @@ function AppContent() {
           onStartVoiceVinni={handleStartVoiceVinni}
         />
 
-        <main className="mx-auto max-w-6xl px-4 sm:px-6 lg:px-8 pt-3 sm:pt-5">
+        <main id="main-content" tabIndex={-1} className="mx-auto max-w-6xl px-4 sm:px-6 lg:px-8 pt-3 sm:pt-5 outline-none focus:outline-none">
           {/* Simple Interface Mode Top Control Bar */}
           {settings.simplifiedMode && (
             <div className="mb-5 p-4 sm:p-5 rounded-3xl bg-sky-50 dark:bg-sky-950/60 border border-sky-300 dark:border-sky-700 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 shadow-sm">

@@ -572,7 +572,7 @@ const HealthDiaryWidgetForOwner: React.FC<HealthDiaryWidgetProps & { ownerId: st
                 title="Нажмите, чтобы открыть большой график давления"
                 className="p-2.5 rounded-xl bg-white dark:bg-slate-900 border border-sky-200/80 dark:border-slate-700 cursor-pointer hover:border-sky-400 transition-colors"
               >
-                <div className="flex items-center justify-between text-[11px] font-bold text-slate-600 dark:text-slate-400 mb-1 px-1">
+                <div className="flex items-center justify-between text-xs font-bold text-slate-600 dark:text-slate-400 mb-1 px-1">
                   <span className="inline-flex items-center gap-1">
                     <span className="w-2.5 h-2.5 rounded-full bg-sky-600 inline-block" /> Верхнее
                   </span>
@@ -602,7 +602,7 @@ const HealthDiaryWidgetForOwner: React.FC<HealthDiaryWidgetProps & { ownerId: st
                         x={28}
                         y={tick.y + 3}
                         textAnchor="end"
-                        className="fill-slate-400 dark:fill-slate-500 text-[10px] font-mono tabular-nums"
+                        className="fill-slate-400 dark:fill-slate-500 text-xs font-mono tabular-nums"
                       >
                         {tick.value}
                       </text>
@@ -655,7 +655,7 @@ const HealthDiaryWidgetForOwner: React.FC<HealthDiaryWidgetProps & { ownerId: st
                             x={pt.x}
                             y={miniChart.height - 4}
                             textAnchor="middle"
-                            className="fill-slate-500 dark:fill-slate-400 text-[9px] font-semibold"
+                            className="fill-slate-500 dark:fill-slate-400 text-xs font-semibold"
                           >
                             {pt.entry.dateLabel.split(',')[0]}
                           </text>
@@ -733,7 +733,7 @@ const HealthDiaryWidgetForOwner: React.FC<HealthDiaryWidgetProps & { ownerId: st
                       </div>
 
                       <span
-                        className={`px-2.5 py-1 rounded-lg text-[11px] font-black flex items-center gap-1 whitespace-nowrap shrink-0 ${
+                        className={`px-2.5 py-1 rounded-lg text-xs font-black flex items-center gap-1 whitespace-nowrap shrink-0 ${
                           isTaken
                             ? 'bg-emerald-600 text-white'
                             : 'bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-200 border border-slate-300 dark:border-slate-600'

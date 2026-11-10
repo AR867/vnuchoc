@@ -352,7 +352,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
               <h2 className="text-base sm:text-xl font-black text-[#081A3E] dark:text-white tracking-tight">
                 Мой день • Утренний Винни
               </h2>
-              <p className="text-[11px] sm:text-xs font-semibold text-slate-500 dark:text-slate-400">
+              <p className="text-xs sm:text-xs font-semibold text-slate-500 dark:text-slate-400">
                 Погода в реальном времени, напоминания и совет дня
               </p>
             </div>
@@ -467,10 +467,10 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 <GraduationCap className="w-5 h-5 sm:w-6 sm:h-6" />
               </div>
               <div className="min-w-0">
-                <div className="font-black text-[13px] sm:text-base text-[#081A3E] dark:text-white leading-tight">
+                <div className="font-black text-xs sm:text-base text-[#081A3E] dark:text-white leading-tight">
                   Академия
                 </div>
-                <div className="text-[10.5px] sm:text-xs font-semibold text-slate-600 dark:text-indigo-200 leading-tight mt-0.5">
+                <div className="text-xs sm:text-xs font-semibold text-slate-600 dark:text-indigo-200 leading-tight mt-0.5">
                   Обучение и курсы
                 </div>
               </div>
@@ -494,10 +494,10 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 <ShieldCheck className="w-5 h-5 sm:w-6 sm:h-6" />
               </div>
               <div className="min-w-0">
-                <div className="font-black text-[13px] sm:text-base text-[#081A3E] dark:text-white leading-tight">
+                <div className="font-black text-xs sm:text-base text-[#081A3E] dark:text-white leading-tight">
                   Безопасность
                 </div>
-                <div className="text-[10.5px] sm:text-xs font-semibold text-slate-600 dark:text-emerald-200 leading-tight mt-0.5">
+                <div className="text-xs sm:text-xs font-semibold text-slate-600 dark:text-emerald-200 leading-tight mt-0.5">
                   Проверить СМС
                 </div>
               </div>
@@ -521,10 +521,10 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 <Users className="w-5 h-5 sm:w-6 sm:h-6" />
               </div>
               <div className="min-w-0">
-                <div className="font-black text-[13px] sm:text-base text-[#081A3E] dark:text-white leading-tight">
+                <div className="font-black text-xs sm:text-base text-[#081A3E] dark:text-white leading-tight">
                   Семейный круг
                 </div>
-                <div className="text-[10.5px] sm:text-xs font-semibold text-slate-600 dark:text-purple-200 leading-tight mt-0.5">
+                <div className="text-xs sm:text-xs font-semibold text-slate-600 dark:text-purple-200 leading-tight mt-0.5">
                   Родные рядом
                 </div>
               </div>
@@ -548,10 +548,10 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 <Calendar className="w-5 h-5 sm:w-6 sm:h-6" />
               </div>
               <div className="min-w-0">
-                <div className="font-black text-[13px] sm:text-base text-[#081A3E] dark:text-white leading-tight">
+                <div className="font-black text-xs sm:text-base text-[#081A3E] dark:text-white leading-tight">
                   Планировщик
                 </div>
-                <div className="text-[10.5px] sm:text-xs font-semibold text-slate-600 dark:text-sky-200 leading-tight mt-0.5">
+                <div className="text-xs sm:text-xs font-semibold text-slate-600 dark:text-sky-200 leading-tight mt-0.5">
                   Мои дела
                 </div>
               </div>
@@ -604,7 +604,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
           >
             {/* Left Visual Thumbnail */}
             <div className="w-24 h-18 sm:w-32 sm:h-22 rounded-2xl bg-gradient-to-br from-[#06132E] via-[#0284C7] to-[#38BDF8] p-2 flex flex-col items-center justify-center text-white shrink-0 shadow-sm border border-sky-300/40">
-              <span className="text-[10px] font-black uppercase tracking-wider px-2 py-0.5 rounded-md bg-white/20 text-white">
+              <span className="text-xs font-black uppercase tracking-wider px-2 py-0.5 rounded-md bg-white/20 text-white">
                 {featuredNews.src || 'ГОСУСЛУГИ'}
               </span>
               <span className="text-xs font-extrabold text-sky-100 mt-1 text-center leading-tight line-clamp-1">
@@ -691,7 +691,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                   {fn.icon}
                 </span>
                 <div className="min-w-0">
-                  <div className="text-[10px] font-extrabold uppercase tracking-wider text-sky-700 dark:text-sky-300">
+                  <div className="text-xs font-extrabold uppercase tracking-wider text-sky-700 dark:text-sky-300">
                     {fn.badge}
                   </div>
                   <div className="text-xs sm:text-sm font-black text-slate-900 dark:text-white truncate group-hover:text-sky-700 dark:group-hover:text-sky-300">
@@ -831,7 +831,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 <div className="w-14 h-14 rounded-2xl bg-white/15 backdrop-blur-md border border-sky-300/40 flex items-center justify-center group-hover:scale-105 transition-transform">
                   <AnimatedChatIcon size={40} />
                 </div>
-                <span className="px-3 py-1 rounded-full bg-sky-400/20 border border-sky-300/40 text-sky-100 text-[11px] font-black uppercase tracking-wider">
+                <span className="px-3 py-1 rounded-full bg-sky-400/20 border border-sky-300/40 text-sky-100 text-xs font-black uppercase tracking-wider">
                   Голос • Текст • Фото
                 </span>
               </div>
@@ -842,10 +842,10 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 Живой ИИ-собеседник: задайте вопрос голосом или отправьте фотографию экрана — Винни разберёт всё по шагам и озвучит ответ.
               </p>
               <div className="mt-3 flex flex-wrap gap-1.5">
-                <span className="px-2.5 py-0.5 rounded-lg bg-white/10 text-[11px] font-bold text-sky-100">
+                <span className="px-2.5 py-0.5 rounded-lg bg-white/10 text-xs font-bold text-sky-100">
                   🎙️ Голосовой ввод
                 </span>
-                <span className="px-2.5 py-0.5 rounded-lg bg-white/10 text-[11px] font-bold text-sky-100">
+                <span className="px-2.5 py-0.5 rounded-lg bg-white/10 text-xs font-bold text-sky-100">
                   📷 Разбор фото
                 </span>
               </div>
@@ -871,7 +871,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 <div className="w-14 h-14 rounded-2xl bg-[#F0F7FF] dark:bg-[#10254F] border border-sky-200 dark:border-sky-700/60 flex items-center justify-center group-hover:scale-105 transition-transform">
                   <AnimatedBookIcon size={40} />
                 </div>
-                <span className="px-3 py-1 rounded-full bg-[#E0F2FE] dark:bg-sky-900/70 text-[#06132E] dark:text-sky-200 text-[11px] font-black">
+                <span className="px-3 py-1 rounded-full bg-[#E0F2FE] dark:bg-sky-900/70 text-[#06132E] dark:text-sky-200 text-xs font-black">
                   128 инструкций • 134 сервиса
                 </span>
               </div>
@@ -882,13 +882,13 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 Пошаговая библиотека по Госуслугам, мессенджеру MAX, СберБанку, поликлиникам, маркетплейсам и настройке смартфона.
               </p>
               <div className="mt-3 flex flex-wrap gap-1.5">
-                <span className="px-2.5 py-0.5 rounded-lg bg-[#F0F7FF] dark:bg-[#10254F] text-[11px] font-bold text-sky-800 dark:text-sky-200">
+                <span className="px-2.5 py-0.5 rounded-lg bg-[#F0F7FF] dark:bg-[#10254F] text-xs font-bold text-sky-800 dark:text-sky-200">
                   Госуслуги
                 </span>
-                <span className="px-2.5 py-0.5 rounded-lg bg-[#F0F7FF] dark:bg-[#10254F] text-[11px] font-bold text-sky-800 dark:text-sky-200">
+                <span className="px-2.5 py-0.5 rounded-lg bg-[#F0F7FF] dark:bg-[#10254F] text-xs font-bold text-sky-800 dark:text-sky-200">
                   MAX и VK
                 </span>
-                <span className="px-2.5 py-0.5 rounded-lg bg-[#F0F7FF] dark:bg-[#10254F] text-[11px] font-bold text-sky-800 dark:text-sky-200">
+                <span className="px-2.5 py-0.5 rounded-lg bg-[#F0F7FF] dark:bg-[#10254F] text-xs font-bold text-sky-800 dark:text-sky-200">
                   Банки и ЖКХ
                 </span>
               </div>
@@ -914,7 +914,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 <div className="w-14 h-14 rounded-2xl bg-amber-50 dark:bg-amber-950/60 border border-amber-200 dark:border-amber-700/60 flex items-center justify-center group-hover:scale-105 transition-transform">
                   <AnimatedShieldIcon size={40} />
                 </div>
-                <span className="px-3 py-1 rounded-full bg-amber-100 dark:bg-amber-950/80 text-amber-900 dark:text-amber-200 text-[11px] font-black uppercase tracking-wider">
+                <span className="px-3 py-1 rounded-full bg-amber-100 dark:bg-amber-950/80 text-amber-900 dark:text-amber-200 text-xs font-black uppercase tracking-wider">
                   ИИ-сканер СМС и скриншотов
                 </span>
               </div>
@@ -925,10 +925,10 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 Спокойная проверка подозрительных СМС, писем и фотографий экрана. Понятное объяснение признаков обмана и безопасных шагов.
               </p>
               <div className="mt-3 flex flex-wrap gap-1.5">
-                <span className="px-2.5 py-0.5 rounded-lg bg-white/80 dark:bg-slate-800 text-[11px] font-bold text-slate-700 dark:text-slate-200">
+                <span className="px-2.5 py-0.5 rounded-lg bg-white/80 dark:bg-slate-800 text-xs font-bold text-slate-700 dark:text-slate-200">
                   🛡️ Проверка текста и фото
                 </span>
-                <span className="px-2.5 py-0.5 rounded-lg bg-white/80 dark:bg-slate-800 text-[11px] font-bold text-slate-700 dark:text-slate-200">
+                <span className="px-2.5 py-0.5 rounded-lg bg-white/80 dark:bg-slate-800 text-xs font-bold text-slate-700 dark:text-slate-200">
                   20 схем обмана
                 </span>
               </div>
@@ -939,7 +939,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
             </div>
           </button>
 
-          {/* 4. Проверенные новости — Editorial Digest Card */}
+          {/* 4. Новости — Editorial Digest Card */}
           <button
             type="button"
             onClick={() => {
@@ -953,7 +953,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 <div className="w-14 h-14 rounded-2xl bg-[#F0F7FF] dark:bg-[#10254F] border border-sky-200 dark:border-sky-700/60 flex items-center justify-center group-hover:scale-105 transition-transform">
                   <AnimatedNewsIcon size={40} />
                 </div>
-                <span className="px-3 py-1 rounded-full bg-sky-50 dark:bg-sky-950 text-sky-700 dark:text-sky-300 border border-sky-200 dark:border-sky-800 text-[11px] font-black">
+                <span className="px-3 py-1 rounded-full bg-sky-50 dark:bg-sky-950 text-sky-700 dark:text-sky-300 border border-sky-200 dark:border-sky-800 text-xs font-black">
                   РИА • ТАСС • РБК
                 </span>
               </div>
@@ -984,7 +984,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 <div className="w-14 h-14 rounded-2xl bg-[#06132E] text-sky-300 border border-sky-400/40 flex items-center justify-center group-hover:scale-105 transition-transform shadow-xs">
                   <GraduationCap className="w-7 h-7" />
                 </div>
-                <span className="px-3 py-1 rounded-full bg-[#06132E] text-white dark:bg-sky-500 dark:text-slate-950 text-[11px] font-black">
+                <span className="px-3 py-1 rounded-full bg-[#06132E] text-white dark:bg-sky-500 dark:text-slate-950 text-xs font-black">
                   8 курсов • Достижения
                 </span>
               </div>
@@ -1015,7 +1015,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 <div className="w-14 h-14 rounded-2xl bg-red-50 dark:bg-red-950/60 border border-red-200 dark:border-red-800/60 flex items-center justify-center group-hover:scale-105 transition-transform">
                   <AnimatedPhoneIcon size={40} />
                 </div>
-                <span className="px-3 py-1 rounded-full bg-red-100 dark:bg-red-950 text-red-800 dark:text-red-200 text-[11px] font-black">
+                <span className="px-3 py-1 rounded-full bg-red-100 dark:bg-red-950 text-red-800 dark:text-red-200 text-xs font-black">
                   112 • Банки • СФР
                 </span>
               </div>
@@ -1047,7 +1047,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 <div className="w-14 h-14 rounded-2xl bg-teal-50 dark:bg-teal-950/60 border border-teal-200 dark:border-teal-800 flex items-center justify-center group-hover:scale-105 transition-transform">
                   <AnimatedHeartIcon size={40} />
                 </div>
-                <span className="px-3 py-1 rounded-full bg-teal-50 dark:bg-teal-950 text-teal-800 dark:text-teal-200 border border-teal-200 dark:border-teal-800 text-[11px] font-black">
+                <span className="px-3 py-1 rounded-full bg-teal-50 dark:bg-teal-950 text-teal-800 dark:text-teal-200 border border-teal-200 dark:border-teal-800 text-xs font-black">
                   Давление • Пульс • Таблетки
                 </span>
               </div>
@@ -1078,7 +1078,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 <div className="w-14 h-14 rounded-2xl bg-[#F0F7FF] dark:bg-[#10254F] border border-sky-200 dark:border-sky-700/60 flex items-center justify-center text-sky-600 dark:text-sky-300 group-hover:scale-105 transition-transform">
                   <Users className="w-7 h-7" />
                 </div>
-                <span className="px-3 py-1 rounded-full bg-[#F0F7FF] dark:bg-[#10254F] text-sky-800 dark:text-sky-200 text-[11px] font-black">
+                <span className="px-3 py-1 rounded-full bg-[#F0F7FF] dark:bg-[#10254F] text-sky-800 dark:text-sky-200 text-xs font-black">
                   Забота близких
                 </span>
               </div>
@@ -1109,7 +1109,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 <div className="w-14 h-14 rounded-2xl bg-[#F0F7FF] dark:bg-[#10254F] border border-sky-200 dark:border-sky-700/60 flex items-center justify-center text-sky-600 dark:text-sky-300 group-hover:scale-105 transition-transform">
                   <Bell className="w-7 h-7" />
                 </div>
-                <span className="px-3 py-1 rounded-full bg-[#F0F7FF] dark:bg-[#10254F] text-sky-800 dark:text-sky-200 text-[11px] font-black">
+                <span className="px-3 py-1 rounded-full bg-[#F0F7FF] dark:bg-[#10254F] text-sky-800 dark:text-sky-200 text-xs font-black">
                   Счётчики • ЖКХ • Избранное
                 </span>
               </div>
@@ -1142,7 +1142,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                     <div className="w-14 h-14 rounded-2xl bg-[#F0F7FF] dark:bg-[#10254F] border border-sky-200 dark:border-sky-700/60 flex items-center justify-center text-sky-700 dark:text-sky-300 group-hover:scale-105 transition-transform">
                       <Landmark className="w-7 h-7" />
                     </div>
-                    <span className="px-3 py-1 rounded-full bg-[#F0F7FF] dark:bg-[#10254F] text-sky-800 dark:text-sky-200 text-[11px] font-black">
+                    <span className="px-3 py-1 rounded-full bg-[#F0F7FF] dark:bg-[#10254F] text-sky-800 dark:text-sky-200 text-xs font-black">
                       СФР • МФЦ • Долголетие
                     </span>
                   </div>
@@ -1173,7 +1173,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                     <div className="w-14 h-14 rounded-2xl bg-[#F0F7FF] dark:bg-[#10254F] border border-sky-200 dark:border-sky-700/60 flex items-center justify-center group-hover:scale-105 transition-transform">
                       <AnimatedHeartIcon size={40} />
                     </div>
-                    <span className="px-3 py-1 rounded-full bg-[#F0F7FF] dark:bg-[#10254F] text-sky-800 dark:text-sky-200 text-[11px] font-black">
+                    <span className="px-3 py-1 rounded-full bg-[#F0F7FF] dark:bg-[#10254F] text-sky-800 dark:text-sky-200 text-xs font-black">
                       Защитники Отечества
                     </span>
                   </div>
@@ -1204,7 +1204,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                     <div className="w-14 h-14 rounded-2xl bg-[#F0F7FF] dark:bg-[#10254F] border border-sky-200 dark:border-sky-700/60 flex items-center justify-center text-amber-500 group-hover:scale-105 transition-transform">
                       <Lightbulb className="w-7 h-7" />
                     </div>
-                    <span className="px-3 py-1 rounded-full bg-[#F0F7FF] dark:bg-[#10254F] text-sky-800 dark:text-sky-200 text-[11px] font-black">
+                    <span className="px-3 py-1 rounded-full bg-[#F0F7FF] dark:bg-[#10254F] text-sky-800 dark:text-sky-200 text-xs font-black">
                       Идеи и отзывы
                     </span>
                   </div>

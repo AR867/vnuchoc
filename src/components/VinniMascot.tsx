@@ -1150,7 +1150,7 @@ export const VinniMascot: React.FC<VinniMascotProps> = ({
             className="relative px-4 py-3 sm:px-5 sm:py-3.5 bg-[#0A1938]/95 backdrop-blur-md text-white rounded-2xl shadow-lg border border-sky-400/40 text-center max-w-[94vw] sm:max-w-md transition-all duration-300"
             role="status"
           >
-            <div className="flex items-center justify-center gap-1.5 text-[11px] font-extrabold uppercase tracking-wider text-sky-300 mb-1">
+            <div className="flex items-center justify-center gap-1.5 text-xs font-extrabold uppercase tracking-wider text-sky-300 mb-1">
               <Sparkles className="w-3.5 h-3.5 text-sky-300" />
               <span>
                 {stateMeta.badgeIcon} {stateMeta.label}

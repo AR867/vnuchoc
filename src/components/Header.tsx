@@ -199,7 +199,7 @@ export const Header: React.FC<HeaderProps> = ({
     { view: 'scenarios', label: 'Академия цифровой грамотности (10 курсов)', icon: <GraduationCap className="w-5 h-5 text-sky-500" /> },
     { view: 'scam', label: 'Центр цифровой безопасности 2.0', icon: <ShieldAlert className="w-5 h-5 text-amber-500" /> },
     { view: 'family', label: 'Семейный круг и Видеовстречи', icon: <Users className="w-5 h-5 text-sky-500" /> },
-    { view: 'news', label: 'Проверенные новости дня', icon: <Newspaper className="w-5 h-5 text-sky-600" /> },
+    { view: 'news', label: 'Новости дня', icon: <Newspaper className="w-5 h-5 text-sky-600" /> },
     { view: 'profile', label: 'Личный кабинет и достижения', icon: <User className="w-5 h-5 text-sky-500" /> },
     { view: 'phones', label: 'Моя цифровая аптечка (112)', icon: <Phone className="w-5 h-5 text-red-500" /> },
     { view: 'favorites', label: 'Умный планировщик и Избранное', icon: <Bookmark className="w-5 h-5 text-sky-500" /> },
@@ -245,7 +245,8 @@ export const Header: React.FC<HeaderProps> = ({
                   <VinniFaceIcon size={26} />
                 </span>
               </div>
-              <div className="shrink-0">
+              {/* On the narrowest phones (< 400 px) the emblem alone stays, so «Войти» and the bell always fit */}
+              <div className="shrink-0 max-[399px]:hidden">
                 <div className="font-black text-lg sm:text-xl leading-none text-slate-900 dark:text-white tracking-tight flex items-center gap-1 whitespace-nowrap">
                   <span>Внучок</span>
                   <span className="hidden sm:inline text-sky-500">💙</span>
@@ -255,7 +256,7 @@ export const Header: React.FC<HeaderProps> = ({
                     </span>
                   )}
                 </div>
-                <div className="text-[11px] font-extrabold text-sky-700 dark:text-sky-300 leading-tight mt-0.5 flex items-center gap-1 whitespace-nowrap">
+                <div className="text-xs font-extrabold text-sky-700 dark:text-sky-300 leading-tight mt-0.5 hidden sm:flex items-center gap-1 whitespace-nowrap">
                   <span>Всегда рядом</span>
                   <span className="text-sky-500">💙</span>
                 </div>
@@ -372,7 +373,7 @@ export const Header: React.FC<HeaderProps> = ({
               >
                 <Bell className="w-4 h-4 sm:w-5 sm:h-5" />
                 {unreadCount > 0 && (
-                  <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-rose-500 text-white text-[10px] font-black flex items-center justify-center shadow-xs border border-white dark:border-slate-900">
+                  <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-rose-500 text-white text-xs font-black flex items-center justify-center shadow-xs border border-white dark:border-slate-900">
                     {unreadCount}
                   </span>
                 )}
@@ -391,7 +392,7 @@ export const Header: React.FC<HeaderProps> = ({
                         <Bell className="w-4 h-4 text-sky-500" />
                         <span>Единый центр уведомлений</span>
                       </div>
-                      <div className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                      <div className="text-xs font-semibold text-slate-500 dark:text-slate-400">
                         Новых событий: {unreadCount}
                       </div>
                     </div>
@@ -409,7 +410,7 @@ export const Header: React.FC<HeaderProps> = ({
                         <button
                           type="button"
                           onClick={markAllNotificationsRead}
-                          className="px-2 py-1 rounded-lg bg-sky-50 dark:bg-sky-900/50 text-sky-700 dark:text-sky-300 text-[11px] font-bold hover:bg-sky-100 cursor-pointer"
+                          className="px-2 py-1 rounded-lg bg-sky-50 dark:bg-sky-900/50 text-sky-700 dark:text-sky-300 text-xs font-bold hover:bg-sky-100 cursor-pointer"
                         >
                           Прочитать все
                         </button>
@@ -489,7 +490,7 @@ export const Header: React.FC<HeaderProps> = ({
                           <div className="text-xs font-extrabold text-slate-900 dark:text-white leading-snug">
                             {notif.title}
                           </div>
-                          <div className="text-[11px] font-medium text-slate-600 dark:text-slate-300 mt-0.5">
+                          <div className="text-xs font-medium text-slate-600 dark:text-slate-300 mt-0.5">
                             {notif.message}
                           </div>
                         </button>
@@ -527,7 +528,7 @@ export const Header: React.FC<HeaderProps> = ({
                           <div className="text-xs font-extrabold text-slate-900 dark:text-white leading-snug">
                             ⏰ {rem.title}
                           </div>
-                          <div className="text-[11px] font-bold text-sky-700 dark:text-sky-300 mt-0.5">
+                          <div className="text-xs font-bold text-sky-700 dark:text-sky-300 mt-0.5">
                             {rem.date || rem.dateOrDay || 'Ежемесячно'} {rem.time ? `в ${rem.time}` : ''}
                           </div>
                         </div>
@@ -611,14 +612,14 @@ export const Header: React.FC<HeaderProps> = ({
       {/* ===================================================================== */}
       <nav
         aria-label="Быстрая мобильная навигация"
-        className="md:hidden fixed bottom-0 left-0 right-0 z-40 px-2 pb-1.5 pt-1 pointer-events-none"
+        className="md:hidden fixed bottom-0 left-0 right-0 z-40 px-1 pb-1.5 pt-1 pointer-events-none"
       >
-        <div className="pointer-events-auto max-w-md mx-auto bg-white/95 dark:bg-[#08152E]/95 backdrop-blur-2xl border border-sky-200/90 dark:border-sky-800/80 rounded-3xl px-1.5 py-1.5 shadow-[0_-6px_30px_rgba(2,132,199,0.2)] grid grid-cols-5 items-center gap-0.5">
+        <div className="pointer-events-auto max-w-md mx-auto bg-white/95 dark:bg-[#08152E]/95 backdrop-blur-2xl border border-sky-200/90 dark:border-sky-800/80 rounded-3xl px-0 py-1.5 shadow-[0_-6px_30px_rgba(2,132,199,0.2)] grid grid-cols-5 items-center gap-0">
           {/* 1. Главная */}
           <button
             type="button"
             onClick={() => handleNav('home')}
-            className={`min-h-[48px] flex flex-col items-center justify-center py-1 px-0.5 rounded-2xl font-extrabold text-[10.5px] leading-tight transition-all active:scale-95 cursor-pointer focus:outline-none ${
+            className={`min-h-[48px] flex flex-col items-center justify-center py-1 px-0 rounded-2xl font-extrabold text-xs leading-tight tracking-tight transition-all active:scale-95 cursor-pointer focus:outline-none ${
               currentView === 'home'
                 ? 'text-blue-600 dark:text-sky-400 bg-sky-50 dark:bg-sky-950/60'
                 : 'text-slate-600 dark:text-slate-300 hover:text-sky-600'
@@ -632,14 +633,15 @@ export const Header: React.FC<HeaderProps> = ({
           <button
             type="button"
             onClick={() => handleNav('chat')}
-            className={`min-h-[48px] flex flex-col items-center justify-center py-1 px-0.5 rounded-2xl font-extrabold text-[10.5px] leading-tight transition-all active:scale-95 cursor-pointer focus:outline-none ${
+            aria-label="Помощник Винни"
+            className={`min-h-[48px] flex flex-col items-center justify-center py-1 px-0 rounded-2xl font-extrabold text-xs leading-tight tracking-tight transition-all active:scale-95 cursor-pointer focus:outline-none ${
               currentView === 'chat'
                 ? 'text-blue-600 dark:text-sky-400 bg-sky-50 dark:bg-sky-950/60'
                 : 'text-slate-600 dark:text-slate-300 hover:text-sky-600'
             }`}
           >
             <MessageSquare className="w-5 h-5" />
-            <span className="mt-0.5 whitespace-nowrap">Помощник</span>
+            <span className="mt-0.5 whitespace-nowrap">Винни</span>
           </button>
 
           {/* 3. CENTRAL GLOWING VOICE COMMUNICATION BUTTON (🎙️) */}
@@ -653,7 +655,7 @@ export const Header: React.FC<HeaderProps> = ({
             >
               <Mic className="w-6 h-6 drop-shadow-xs" />
             </button>
-            <span className="text-[10px] font-black text-sky-700 dark:text-sky-300 mt-0.5">
+            <span className="text-xs font-black text-sky-700 dark:text-sky-300 mt-0.5">
               Голос
             </span>
           </div>
@@ -662,7 +664,7 @@ export const Header: React.FC<HeaderProps> = ({
           <button
             type="button"
             onClick={() => handleNav('news')}
-            className={`min-h-[48px] flex flex-col items-center justify-center py-1 px-0.5 rounded-2xl font-extrabold text-[10.5px] leading-tight transition-all active:scale-95 cursor-pointer focus:outline-none ${
+            className={`min-h-[48px] flex flex-col items-center justify-center py-1 px-0 rounded-2xl font-extrabold text-xs leading-tight tracking-tight transition-all active:scale-95 cursor-pointer focus:outline-none ${
               currentView === 'news'
                 ? 'text-blue-600 dark:text-sky-400 bg-sky-50 dark:bg-sky-950/60'
                 : 'text-slate-600 dark:text-slate-300 hover:text-sky-600'
@@ -676,7 +678,7 @@ export const Header: React.FC<HeaderProps> = ({
           <button
             type="button"
             onClick={() => handleNav('profile')}
-            className={`min-h-[48px] flex flex-col items-center justify-center py-1 px-0.5 rounded-2xl font-extrabold text-[10.5px] leading-tight transition-all active:scale-95 cursor-pointer focus:outline-none ${
+            className={`min-h-[48px] flex flex-col items-center justify-center py-1 px-0 rounded-2xl font-extrabold text-xs leading-tight tracking-tight transition-all active:scale-95 cursor-pointer focus:outline-none ${
               currentView === 'profile' || currentView === 'auth'
                 ? 'text-blue-600 dark:text-sky-400 bg-sky-50 dark:bg-sky-950/60'
                 : 'text-slate-600 dark:text-slate-300 hover:text-sky-600'

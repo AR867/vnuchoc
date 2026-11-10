@@ -855,14 +855,14 @@ export const ChatView: React.FC<ChatViewProps> = ({
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-lg">{mode.icon}</span>
                   {active && (
-                    <span className="px-2 py-0.5 rounded-md bg-white/20 dark:bg-slate-950/20 text-[10px] font-black uppercase">
+                    <span className="px-2 py-0.5 rounded-md bg-white/20 dark:bg-slate-950/20 text-xs font-black uppercase">
                       Активен
                     </span>
                   )}
                 </div>
                 <div className="font-extrabold text-xs sm:text-sm">{mode.label}</div>
                 <p
-                  className={`text-[11px] leading-snug ${
+                  className={`text-xs leading-snug ${
                     active ? 'text-sky-100 dark:text-slate-900' : 'text-slate-600 dark:text-slate-300'
                   }`}
                 >
@@ -930,7 +930,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
             <div className="p-4 sm:p-5 rounded-2xl bg-gradient-to-br from-indigo-50 via-sky-50 to-white dark:from-[#0E224D] dark:via-[#0B1B3D] dark:to-[#091530] border-2 border-indigo-400/60 dark:border-indigo-500/50 space-y-4 animate-in fade-in">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-indigo-200/70 dark:border-indigo-800/60">
                 <div>
-                  <span className="inline-block px-2.5 py-0.5 rounded-md bg-indigo-600 text-white text-[11px] font-black uppercase">
+                  <span className="inline-block px-2.5 py-0.5 rounded-md bg-indigo-600 text-white text-xs font-black uppercase">
                     Винни-проводник • Цель: {activeGuideFlow.goalTitle}
                   </span>
                   <p className="text-xs sm:text-sm font-bold text-slate-700 dark:text-slate-200 mt-1">
@@ -1380,14 +1380,14 @@ export const ChatView: React.FC<ChatViewProps> = ({
                         Винни • Пошаговый ответ ИИ
                       </span>
                       {isCurrentlySpeakingThis && (
-                        <span className="px-2.5 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-950 text-emerald-800 dark:text-emerald-300 text-[11px] font-black animate-pulse">
+                        <span className="px-2.5 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-950 text-emerald-800 dark:text-emerald-300 text-xs font-black animate-pulse">
                           🔊 Озвучивается
                         </span>
                       )}
                     </div>
                   </div>
                 ) : (
-                  <div className="text-[11px] font-extrabold uppercase tracking-wider text-sky-300 mb-1">
+                  <div className="text-xs font-extrabold uppercase tracking-wider text-sky-300 mb-1">
                     Ваш вопрос
                   </div>
                 )}
@@ -1413,7 +1413,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
                             }}
                             className="pointer-events-none absolute border-2 border-amber-400 bg-amber-300/20 rounded-xl flex items-start justify-start p-1"
                           >
-                            <span className="px-1.5 py-0.5 rounded bg-amber-400 text-slate-950 text-[10px] font-black shadow">
+                            <span className="px-1.5 py-0.5 rounded bg-amber-400 text-slate-950 text-xs font-black shadow">
                               👀 {reg.label}
                             </span>
                           </div>
@@ -1664,7 +1664,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
                   alt="Предпросмотр скриншота"
                   className="w-24 h-24 object-cover rounded-xl border-2 border-white shadow-md bg-slate-900"
                 />
-                <span className="absolute -bottom-1.5 -right-1.5 px-2 py-0.5 rounded-full bg-sky-600 text-white text-[10px] font-black">
+                <span className="absolute -bottom-1.5 -right-1.5 px-2 py-0.5 rounded-full bg-sky-600 text-white text-xs font-black">
                   Экран / Документ
                 </span>
               </div>

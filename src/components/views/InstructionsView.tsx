@@ -920,10 +920,10 @@ export const InstructionsView: React.FC<InstructionsViewProps> = ({
               >
                 <div>
                   <div className="flex items-center justify-between gap-2 mb-2">
-                    <span className="px-2.5 py-0.5 rounded-lg bg-[#F0F7FF] dark:bg-[#10254F] text-sky-800 dark:text-sky-200 text-[11px] font-black">
+                    <span className="px-2.5 py-0.5 rounded-lg bg-[#F0F7FF] dark:bg-[#10254F] text-sky-800 dark:text-sky-200 text-xs font-black">
                       {item.icon || '📖'} {item.serviceName || item.category}
                     </span>
-                    <span className="text-[11px] font-extrabold text-slate-500 dark:text-slate-400">
+                    <span className="text-xs font-extrabold text-slate-500 dark:text-slate-400">
                       {item.steps.length} шагов
                     </span>
                   </div>
@@ -1066,7 +1066,7 @@ export const InstructionsView: React.FC<InstructionsViewProps> = ({
                 <span>{cat.icon}</span>
                 <span>{cat.shortName}</span>
                 <span
-                  className={`px-1.5 py-0.2 rounded-full text-[10px] font-black ${
+                  className={`px-1.5 py-0.2 rounded-full text-xs font-black ${
                     activeCategoryId === cat.id
                       ? 'bg-white/25 text-white'
                       : 'bg-[#F0F7FF] dark:bg-[#10254F] text-sky-700 dark:text-sky-300'

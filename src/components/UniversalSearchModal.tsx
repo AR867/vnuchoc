@@ -221,7 +221,7 @@ export const UniversalSearchModal: React.FC<UniversalSearchModalProps> = ({
                 >
                   <span>{tab.label}</span>
                   <span
-                    className={`px-1.5 py-0.5 rounded-md text-[11px] font-extrabold ${
+                    className={`px-1.5 py-0.5 rounded-md text-xs font-extrabold ${
                       isActive
                         ? 'bg-white/20 text-white'
                         : 'bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300'
@@ -311,12 +311,12 @@ export const UniversalSearchModal: React.FC<UniversalSearchModalProps> = ({
                       </div>
                       <div className="min-w-0 flex-1">
                         <div className="flex flex-wrap items-center gap-1.5 mb-1">
-                          <span className="inline-flex items-center gap-1 text-[11px] font-extrabold uppercase tracking-wider text-blue-700 dark:text-blue-300">
+                          <span className="inline-flex items-center gap-1 text-xs font-extrabold uppercase tracking-wider text-blue-700 dark:text-blue-300">
                             {getCategoryIcon(item.category)}
                             {item.categoryLabel}
                           </span>
                           {item.badge && (
-                            <span className="px-2 py-0.5 rounded-md bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-[11px] font-bold text-slate-700 dark:text-slate-300">
+                            <span className="px-2 py-0.5 rounded-md bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-700 dark:text-slate-300">
                               {item.badge}
                             </span>
                           )}

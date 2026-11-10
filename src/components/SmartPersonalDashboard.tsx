@@ -249,7 +249,7 @@ export const SmartPersonalDashboard: React.FC<SmartPersonalDashboardProps> = ({
                   <GraduationCap className="w-4 h-4" />
                   Академия и уровень
                 </span>
-                <span className="px-2.5 py-0.5 rounded-full bg-white dark:bg-[#08152E] text-[11px] font-black text-sky-800 dark:text-sky-200 border border-sky-200 dark:border-sky-700">
+                <span className="px-2.5 py-0.5 rounded-full bg-white dark:bg-[#08152E] text-xs font-black text-sky-800 dark:text-sky-200 border border-sky-200 dark:border-sky-700">
                   {academyProgress.currentLevel}
                 </span>
               </div>
@@ -266,7 +266,7 @@ export const SmartPersonalDashboard: React.FC<SmartPersonalDashboardProps> = ({
               </div>
 
               <div className="p-3 rounded-xl bg-white/90 dark:bg-[#08152E]/90 border border-sky-200/60 dark:border-sky-800/70">
-                <div className="text-[11px] font-bold text-sky-700 dark:text-sky-300">
+                <div className="text-xs font-bold text-sky-700 dark:text-sky-300">
                   Рекомендуемый урок:
                 </div>
                 <div className="text-xs sm:text-sm font-extrabold text-slate-900 dark:text-white mt-0.5 line-clamp-2">
@@ -303,7 +303,7 @@ export const SmartPersonalDashboard: React.FC<SmartPersonalDashboardProps> = ({
                   <BookOpen className="w-4 h-4" />
                   Недавно изученные инструкции
                 </span>
-                <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400">
+                <span className="text-xs font-bold text-slate-500 dark:text-slate-400">
                   {recentInstructions.length} шт.
                 </span>
               </div>
@@ -367,7 +367,7 @@ export const SmartPersonalDashboard: React.FC<SmartPersonalDashboardProps> = ({
                       <Star className="w-4 h-4 text-amber-500" />
                       Избранные инструкции
                     </span>
-                    <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400">
+                    <span className="text-xs font-bold text-slate-500 dark:text-slate-400">
                       {favoriteInstructions.length} сохр.
                     </span>
                   </div>
@@ -405,7 +405,7 @@ export const SmartPersonalDashboard: React.FC<SmartPersonalDashboardProps> = ({
                       <Bell className="w-4 h-4" />
                       Ближайшие напоминания
                     </span>
-                    <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400">
+                    <span className="text-xs font-bold text-slate-500 dark:text-slate-400">
                       {upcomingReminders.length} актив.
                     </span>
                   </div>
@@ -417,7 +417,7 @@ export const SmartPersonalDashboard: React.FC<SmartPersonalDashboardProps> = ({
                       <span className="font-bold text-slate-900 dark:text-white truncate">
                         ⏰ {rem.title}
                       </span>
-                      <span className="text-[11px] font-extrabold text-sky-700 dark:text-sky-300 shrink-0">
+                      <span className="text-xs font-extrabold text-sky-700 dark:text-sky-300 shrink-0">
                         {rem.time}
                       </span>
                     </div>

@@ -403,10 +403,10 @@ export const FamilyCircleView: React.FC<FamilyCircleViewProps> = ({
       payloadTitle = customTitle.trim() || 'Простая подсказка от близкого человека';
     } else if (shareType === 'link') {
       if (!customUrl.trim()) {
-        setStatusMsg({ type: 'err', text: 'Укажите адрес проверенного сайта.' });
+        setStatusMsg({ type: 'err', text: 'Укажите адрес сайта.' });
         return;
       }
-      payloadTitle = customTitle.trim() || `Проверенная ссылка: ${customUrl.trim()}`;
+      payloadTitle = customTitle.trim() || `Ссылка: ${customUrl.trim()}`;
       payloadUrl = customUrl.trim();
     } else if (shareType === 'reminder') {
       if (!customTitle.trim()) {
@@ -582,7 +582,7 @@ export const FamilyCircleView: React.FC<FamilyCircleViewProps> = ({
               Семейный круг «Внучок»
             </h1>
             <p className="text-sm sm:text-base text-sky-100 font-medium mt-1 max-w-2xl">
-              Безопасное цифровое пространство для семьи: делитесь инструкциями, простыми объяснениями, проверенными ссылками, уроками Академии и семейными напоминаниями — строго с добровольного согласия.
+              Безопасное цифровое пространство для семьи: делитесь инструкциями, простыми объяснениями, полезными ссылками, уроками Академии и семейными напоминаниями — строго с добровольного согласия.
             </p>
           </div>
         </div>
@@ -641,7 +641,7 @@ export const FamilyCircleView: React.FC<FamilyCircleViewProps> = ({
                       {info.title}
                     </span>
                     {active && (
-                      <span className="px-2 py-0.5 rounded-lg bg-sky-600 text-white text-[11px] font-black shrink-0">
+                      <span className="px-2 py-0.5 rounded-lg bg-sky-600 text-white text-xs font-black shrink-0">
                         Выбрано
                       </span>
                     )}
@@ -978,7 +978,7 @@ export const FamilyCircleView: React.FC<FamilyCircleViewProps> = ({
                         />
                         <div>
                           <div className="font-extrabold text-sm text-slate-900 dark:text-slate-100">
-                            Подсказки, объяснения и проверенные ссылки
+                            Подсказки, объяснения и ссылки
                           </div>
                           <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">
                             Отправлять понятные советы и ссылки на официальные сайты.
@@ -999,7 +999,7 @@ export const FamilyCircleView: React.FC<FamilyCircleViewProps> = ({
                           Выберите, чем помочь близкому человеку:
                         </h4>
                       </div>
-                      <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400">
+                      <span className="text-xs font-bold text-slate-500 dark:text-slate-400">
                         Получатель сам решает, принять ли помощь
                       </span>
                     </div>
@@ -1197,7 +1197,7 @@ export const FamilyCircleView: React.FC<FamilyCircleViewProps> = ({
                                     {sh.instructionTitle}
                                   </span>
                                   <span
-                                    className={`px-2 py-0.5 rounded-md text-[10px] font-black uppercase ${
+                                    className={`px-2 py-0.5 rounded-md text-xs font-black uppercase ${
                                       status === 'accepted'
                                         ? 'bg-emerald-600 text-white'
                                         : status === 'declined'

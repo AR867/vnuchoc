@@ -92,7 +92,7 @@ export const NewsView: React.FC<NewsViewProps> = ({ onAskVinni }) => {
               <span>Ленты информационных агентств</span>
             </div>
             <h1 className="text-3xl sm:text-4xl font-black text-white tracking-tight">
-              Проверенные новости
+              Новости
             </h1>
             <p className="text-sm sm:text-base text-sky-100 mt-1">
               Спокойная редакционная сводка РИА Новости, ТАСС и РБК без слухов, спама и кликбейта.
@@ -144,7 +144,7 @@ export const NewsView: React.FC<NewsViewProps> = ({ onAskVinni }) => {
         <div className="p-3.5 rounded-2xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-900/60 text-xs sm:text-sm text-amber-900 dark:text-amber-200 flex items-center gap-2.5">
           <AlertCircle className="w-4 h-4 text-amber-600 flex-shrink-0" />
           <span>
-            Временно не отвечает источник: <strong>{downSources.join(', ')}</strong>. Показаны проверенные новости из доступных официальных лент.
+            Временно не отвечает источник: <strong>{downSources.join(', ')}</strong>. Показаны новости из доступных лент.
           </span>
         </div>
       )}

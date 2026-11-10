@@ -1,5 +1,12 @@
 @import "tailwindcss";
 
+/* Smallest text of the product (release 1.1, P0 №8): `text-xs` is 0.875rem = 15.75 px at the normal 18 px base and grows
+   with the person's text-size setting. Tailwind's own 0.75rem (13.5 px) is too small for the audience. */
+@theme {
+  --text-xs: 0.875rem;
+  --text-xs--line-height: 1.4;
+}
+
 @custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *, .dark, .dark *));
 
 :root {
@@ -994,4 +1001,41 @@ body {
 
 ::-webkit-scrollbar-thumb:hover {
   background: rgba(100, 116, 139, 0.6);
+}
+
+
+/* Visible keyboard focus everywhere. Unlayered on purpose: it wins over utility classes such as `outline-none`, which
+   used to remove the focus ring from 55 elements. Mouse and touch users do not see it (focus-visible). */
+:focus-visible {
+  outline: 3px solid #1d4ed8;
+  outline-offset: 2px;
+}
+[data-theme="dark"] :focus-visible,
+.dark :focus-visible {
+  outline-color: #7dd3fc;
+}
+html[data-contrast="high"] :focus-visible {
+  outline-width: 4px;
+  outline-color: #facc15;
+}
+
+/* «Перейти к содержимому»: the first thing a keyboard or screen-reader user reaches on every page. */
+.vn-skip-link {
+  position: absolute;
+  left: 8px;
+  top: -80px;
+  z-index: 1000;
+  padding: 12px 18px;
+  border-radius: 12px;
+  background: #06132e;
+  color: #fff;
+  font-weight: 800;
+  text-decoration: none;
+}
+.vn-skip-link:focus {
+  top: 8px;
+}
+
+#main-content:focus-visible {
+  outline: none;
 }

@@ -800,7 +800,7 @@ export const ScamProtectionView: React.FC<ScamProtectionViewProps> = ({
               <li key={idx}>• {w}</li>
             ))}
           </ul>
-          <p className="text-[11px] font-semibold text-slate-500 pt-1">ℹ️ {emailAnalysis.disclaimer}</p>
+          <p className="text-xs font-semibold text-slate-500 pt-1">ℹ️ {emailAnalysis.disclaimer}</p>
         </div>
       </section>
 
@@ -1023,7 +1023,7 @@ export const ScamProtectionView: React.FC<ScamProtectionViewProps> = ({
       <section className="vn-spatial-card p-5 sm:p-6 rounded-3xl bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 space-y-3">
         <div className="flex items-center justify-between gap-2">
           <h2 className="text-lg sm:text-xl font-black text-slate-900 dark:text-slate-100">
-            Модуль 4 • Официальные проверенные сайты и телефоны помощи
+            Модуль 4 • Сайты и телефоны помощи
           </h2>
         </div>
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs sm:text-sm">

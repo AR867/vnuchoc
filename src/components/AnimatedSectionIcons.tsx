@@ -208,7 +208,7 @@ export const AnimatedShieldIcon: React.FC<AnimatedIconProps> = ({ size = 44, cla
 };
 
 /**
- * 4. Анимированная газета с радиоволнами прямого эфира (Проверенные новости)
+ * 4. Анимированная газета с радиоволнами прямого эфира (Новости)
  */
 export const AnimatedNewsIcon: React.FC<AnimatedIconProps> = ({ size = 44, className = '' }) => {
   const { settings } = useSettings();

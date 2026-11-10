@@ -504,7 +504,7 @@ const HealthDiaryViewForOwner: React.FC<HealthDiaryViewProps & { ownerId: string
                       x={40}
                       y={tick.y + 4}
                       textAnchor="end"
-                      className="fill-slate-500 dark:fill-slate-400 text-[11px] font-mono tabular-nums"
+                      className="fill-slate-500 dark:fill-slate-400 text-xs font-mono tabular-nums"
                     >
                       {tick.value}
                     </text>
@@ -586,7 +586,7 @@ const HealthDiaryViewForOwner: React.FC<HealthDiaryViewProps & { ownerId: string
                         x={pt.x}
                         y={pt.ySystolic - 10}
                         textAnchor="middle"
-                        className="fill-sky-800 dark:fill-sky-300 text-[12px] font-bold font-mono tabular-nums"
+                        className="fill-sky-800 dark:fill-sky-300 text-xs font-bold font-mono tabular-nums"
                       >
                         {pt.entry.systolic}
                       </text>
@@ -604,7 +604,7 @@ const HealthDiaryViewForOwner: React.FC<HealthDiaryViewProps & { ownerId: string
                         x={pt.x}
                         y={pt.yDiastolic - 10}
                         textAnchor="middle"
-                        className="fill-teal-800 dark:fill-teal-300 text-[12px] font-bold font-mono tabular-nums"
+                        className="fill-teal-800 dark:fill-teal-300 text-xs font-bold font-mono tabular-nums"
                       >
                         {pt.entry.diastolic}
                       </text>
@@ -626,7 +626,7 @@ const HealthDiaryViewForOwner: React.FC<HealthDiaryViewProps & { ownerId: string
                         x={pt.x}
                         y={chart.height - 14}
                         textAnchor="middle"
-                        className={`text-[11px] font-medium ${
+                        className={`text-xs font-medium ${
                           isSelected
                             ? 'fill-slate-900 dark:fill-white font-bold'
                             : 'fill-slate-500 dark:fill-slate-400'

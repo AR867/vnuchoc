@@ -1292,11 +1292,11 @@ export function getVinniSectionBehavior(params: {
       return {
         section: 'news',
         badgeText: '📰 Голографическая сводка новостей',
-        title: 'Винни подготовил проверенные новости дня',
+        title: 'Винни подготовил новости дня',
         statusMessage:
           params.newsCount && params.newsCount > 0
             ? `В свежей сводке ${params.newsCount} материалов из официальных агентств РИА Новости, ТАСС и РБК без слухов и спама.`
-            : 'Показываю только официальные новости из проверенных источников.',
+            : 'Показываю заголовки из лент информационных агентств.',
         propType: 'newspaper',
         recommendedState: 'curious',
         isWarningAlert: false,

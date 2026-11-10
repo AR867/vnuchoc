@@ -768,12 +768,12 @@ export const FavoritesView: React.FC<FavoritesViewProps> = ({
                               {rem.title}
                             </h4>
                             <span
-                              className={`px-2.5 py-0.5 rounded-full text-[11px] font-black inline-flex items-center gap-1 ${prioMeta.badgeClass}`}
+                              className={`px-2.5 py-0.5 rounded-full text-xs font-black inline-flex items-center gap-1 ${prioMeta.badgeClass}`}
                             >
                               <Flag className="w-3 h-3" /> {prioMeta.label}
                             </span>
                             {rem.sharedWithFamily && (
-                              <span className="px-2.5 py-0.5 rounded-full bg-indigo-50 dark:bg-indigo-950/60 text-indigo-800 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 text-[11px] font-black inline-flex items-center gap-1">
+                              <span className="px-2.5 py-0.5 rounded-full bg-indigo-50 dark:bg-indigo-950/60 text-indigo-800 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 text-xs font-black inline-flex items-center gap-1">
                                 <Users className="w-3 h-3" /> Семейный круг
                               </span>
                             )}
@@ -871,7 +871,7 @@ export const FavoritesView: React.FC<FavoritesViewProps> = ({
                       <div className="font-bold text-sm line-through text-slate-500 dark:text-slate-400">
                         {doneItem.title}
                       </div>
-                      <div className="text-[11px] text-slate-400">
+                      <div className="text-xs text-slate-400">
                         Выполнено:{' '}
                         {doneItem.completedAt
                           ? new Date(doneItem.completedAt).toLocaleString('ru-RU', {

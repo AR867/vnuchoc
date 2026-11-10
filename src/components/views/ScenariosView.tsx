@@ -439,7 +439,7 @@ export const ScenariosView: React.FC<ScenariosViewProps> = ({
                 <div className="text-3xl font-black text-[#06132E] dark:text-sky-300">
                   {progress.percent}%
                 </div>
-                <div className="text-[11px] font-extrabold text-slate-500 dark:text-slate-300">
+                <div className="text-xs font-extrabold text-slate-500 dark:text-slate-300">
                   общий прогресс
                 </div>
               </div>
@@ -459,7 +459,7 @@ export const ScenariosView: React.FC<ScenariosViewProps> = ({
                 <div className="text-xs font-extrabold uppercase tracking-wider text-slate-500 dark:text-slate-400">
                   🏅 Ваши реальные достижения в экосистеме «Внучок» ({realAchievements.filter((a) => a.unlocked).length} из {realAchievements.length}):
                 </div>
-                <span className="text-[11px] font-bold text-slate-500">
+                <span className="text-xs font-bold text-slate-500">
                   Награды выдаются только за выполненные действия
                 </span>
               </div>
@@ -479,13 +479,13 @@ export const ScenariosView: React.FC<ScenariosViewProps> = ({
                         <div className="font-black text-xs sm:text-sm text-slate-900 dark:text-white leading-tight">
                           {ach.title}
                         </div>
-                        <p className="text-[11px] text-slate-600 dark:text-slate-300 mt-0.5 leading-snug">
+                        <p className="text-xs text-slate-600 dark:text-slate-300 mt-0.5 leading-snug">
                           {ach.description}
                         </p>
                       </div>
                     </div>
                     <div
-                      className={`text-[11px] font-black px-2.5 py-1 rounded-lg w-fit ${
+                      className={`text-xs font-black px-2.5 py-1 rounded-lg w-fit ${
                         ach.unlocked
                           ? 'bg-emerald-600 text-white'
                           : 'bg-slate-200 dark:bg-slate-800 text-slate-600 dark:text-slate-400'
@@ -539,7 +539,7 @@ export const ScenariosView: React.FC<ScenariosViewProps> = ({
                       <span className="font-bold text-slate-800 dark:text-slate-200 truncate">
                         ✓ {h.title}
                       </span>
-                      <span className="text-[11px] font-semibold text-slate-400 shrink-0">
+                      <span className="text-xs font-semibold text-slate-400 shrink-0">
                         {new Date(h.completedAt).toLocaleDateString('ru-RU')}
                       </span>
                     </div>
@@ -594,7 +594,7 @@ export const ScenariosView: React.FC<ScenariosViewProps> = ({
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-2xl">{cat.icon}</span>
                       <span
-                        className={`px-2 py-0.5 rounded-full text-[11px] font-black ${
+                        className={`px-2 py-0.5 rounded-full text-xs font-black ${
                           active
                             ? 'bg-sky-400/20 text-sky-200'
                             : 'bg-[#F0F7FF] dark:bg-[#10254F] text-sky-700 dark:text-sky-300'
