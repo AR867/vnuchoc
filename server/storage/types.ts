@@ -17,6 +17,8 @@ export interface StoredUser {
   twoFactorPendingSecret?: string;
   twoFactorBackupCodes?: string[];
   twoFactorPendingBackupCodes?: string[];
+  /** Consent to keep a copy of the health diary in the account (recorded on the server). */
+  healthDiaryConsent?: HealthDiaryConsent;
   isAdmin?: boolean;
   adminGrantedAt?: number;
   recoveredAt?: number;
@@ -141,6 +143,11 @@ export interface HealthDiaryData {
   medications: any[];
 }
 
+export interface HealthDiaryConsent {
+  at: number;
+  version: string;
+}
+
 export interface HealthDiaryRecord {
   data: HealthDiaryData;
   updatedAt: number;
@@ -189,6 +196,21 @@ export interface ImportReport {
 }
 
 export type CreateUserResult = 'ok' | 'username_taken' | 'id_taken';
+
+/**
+ * Storage quotas for tickets. Nothing is ever deleted to make room (audit H1): when a quota is
+ * reached the NEW record is refused. Anonymous submissions have their own quota, so a flood of
+ * anonymous requests can never block signed-in people or remove anyone's tickets.
+ */
+export interface SuggestionLimits {
+  maxTotal: number;
+  maxPerUser: number;
+  maxAnonymous: number;
+}
+
+export type CreateSuggestionResult =
+  | { status: 'ok' }
+  | { status: 'quota_exceeded'; scope: 'total' | 'user' | 'anonymous' };
 
 export type AcceptInviteResult =
   | { status: 'ok'; link: StoredFamilyLink }
@@ -252,7 +274,8 @@ export interface Store {
   // Suggestions / tickets
   ensureSuggestionsSeeded(defaults: StoredSuggestion[]): Promise<void>;
   listSuggestions(): Promise<StoredSuggestion[]>;
-  createSuggestion(item: StoredSuggestion, cap: number): Promise<void>;
+  /** Inserts the ticket unless a quota is reached. Never deletes existing tickets. */
+  createSuggestion(item: StoredSuggestion, limits: SuggestionLimits): Promise<CreateSuggestionResult>;
   updateSuggestion(id: string, mutator: Mutator<StoredSuggestion>): Promise<StoredSuggestion | null>;
   deleteSuggestion(id: string): Promise<void>;
   countSuggestions(): Promise<number>;
@@ -263,8 +286,15 @@ export interface Store {
 
   // Health diary (stored only with the user's explicit consent)
   getHealthDiary(userId: string): Promise<HealthDiaryRecord | null>;
+  /** Low-level write without a consent check (backups, tests). The API uses putHealthDiaryWithConsent. */
   putHealthDiary(userId: string, record: HealthDiaryRecord): Promise<void>;
   deleteHealthDiary(userId: string): Promise<void>;
+  /** Records the consent (keeps the original time if it is already given). False if the account is gone. */
+  grantHealthDiaryConsent(userId: string, consent: HealthDiaryConsent): Promise<boolean>;
+  /** Writes the copy only while the consent exists — checked and written atomically with revocation. */
+  putHealthDiaryWithConsent(userId: string, record: HealthDiaryRecord): Promise<'ok' | 'no_consent' | 'no_user'>;
+  /** Atomically deletes the copy and removes the consent. False if the account is gone. */
+  revokeHealthDiaryConsent(userId: string): Promise<boolean>;
 
   // Backup / restore
   exportSnapshot(): Promise<StoreSnapshot>;

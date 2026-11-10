@@ -14,7 +14,18 @@ import {
   TrendingUp,
 } from 'lucide-react';
 import { useSettings } from '../../context/SettingsContext';
+import { useAuth } from '../../context/AuthContext';
 import { HealthDiaryCloudBackup } from '../HealthDiaryCloudBackup';
+import { GuestDiaryImport } from '../GuestDiaryImport';
+import {
+  dismissGuestImport,
+  isGuestImportDismissed,
+  loadDiary,
+  mergeDiaries,
+  readGuestRealDiary,
+  removeGuestDiary,
+  saveDiary,
+} from '../../utils/healthDiaryStorage';
 import {
   BloodPressureEntry,
   MedicationReminder,
@@ -26,10 +37,6 @@ import {
   getInitialMedicationReminders,
   getTodayDateKey,
   formatRussianShortDate,
-  BP_STORAGE_KEY,
-  MED_STORAGE_KEY,
-  parseStoredBloodPressureEntries,
-  parseStoredMedicationReminders,
 } from '../../utils/healthDiary';
 
 interface HealthDiaryViewProps {
@@ -37,12 +44,22 @@ interface HealthDiaryViewProps {
   onAskVinni: (prompt: string) => void;
 }
 
-export const HealthDiaryView: React.FC<HealthDiaryViewProps> = ({ onAskVinni }) => {
+/**
+ * The diary on the device belongs to one person: a signed-in person has their own (stored per account),
+ * everybody else shares the device's guest diary. `key` re-creates the screen when the person changes,
+ * so records of one person are never shown to, saved under, or uploaded for another (audit C3).
+ */
+export const HealthDiaryView: React.FC<HealthDiaryViewProps> = (props) => {
+  const { user } = useAuth();
+  return <HealthDiaryViewForOwner key={user?.id ?? 'guest'} ownerId={user?.id ?? null} {...props} />;
+};
+
+const HealthDiaryViewForOwner: React.FC<HealthDiaryViewProps & { ownerId: string | null }> = ({ ownerId, onAskVinni }) => {
   const { playClickSound, speakText, stopSpeaking, isSpeaking } = useSettings();
 
   const [entries, setEntries] = useState<BloodPressureEntry[]>(() => {
     try {
-      return parseStoredBloodPressureEntries(localStorage.getItem(BP_STORAGE_KEY));
+      return loadDiary(localStorage, ownerId).entries;
     } catch {
       return getInitialBloodPressureEntries();
     }
@@ -50,9 +67,20 @@ export const HealthDiaryView: React.FC<HealthDiaryViewProps> = ({ onAskVinni }) 
 
   const [medications, setMedications] = useState<MedicationReminder[]>(() => {
     try {
-      return parseStoredMedicationReminders(localStorage.getItem(MED_STORAGE_KEY));
+      return loadDiary(localStorage, ownerId).medications;
     } catch {
       return getInitialMedicationReminders();
+    }
+  });
+
+  // Records made on this device before signing in: offered for an explicit hand-over, never moved silently.
+  const [guestDiary, setGuestDiary] = useState(() => {
+    try {
+      if (!ownerId || isGuestImportDismissed(localStorage, ownerId)) return null;
+      const g = readGuestRealDiary(localStorage);
+      return g.entries.length + g.medications.length > 0 ? g : null;
+    } catch {
+      return null;
     }
   });
 
@@ -77,20 +105,8 @@ export const HealthDiaryView: React.FC<HealthDiaryViewProps> = ({ onAskVinni }) 
   const [medError, setMedError] = useState<string | null>(null);
 
   useEffect(() => {
-    try {
-      localStorage.setItem(BP_STORAGE_KEY, JSON.stringify(entries));
-    } catch {
-      // ignore
-    }
-  }, [entries]);
-
-  useEffect(() => {
-    try {
-      localStorage.setItem(MED_STORAGE_KEY, JSON.stringify(medications));
-    } catch {
-      // ignore
-    }
-  }, [medications]);
+    saveDiary(localStorage, ownerId, entries, medications);
+  }, [entries, medications, ownerId]);
 
   const todayKey = getTodayDateKey();
 
@@ -251,6 +267,23 @@ export const HealthDiaryView: React.FC<HealthDiaryViewProps> = ({ onAskVinni }) 
           Распечатать для врача
         </button>
       </div>
+
+      {ownerId && guestDiary && (
+        <GuestDiaryImport
+          guest={guestDiary}
+          onImport={() => {
+            const merged = mergeDiaries({ entries, medications }, guestDiary);
+            setEntries(merged.entries);
+            setMedications(merged.medications);
+            removeGuestDiary(localStorage);
+            setGuestDiary(null);
+          }}
+          onDismiss={() => {
+            dismissGuestImport(localStorage, ownerId);
+            setGuestDiary(null);
+          }}
+        />
+      )}
 
       {/* Opt-in copy of the diary in the account (default: device only) */}
       <HealthDiaryCloudBackup

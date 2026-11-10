@@ -1,6 +1,7 @@
 import React, { createContext, useContext, useEffect, useState } from 'react';
 import { User } from '../types';
 import { api } from '../services/api';
+import { clearDiary } from '../utils/healthDiaryStorage';
 
 interface AuthContextValue {
   user: User | null;
@@ -237,8 +238,17 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   const deleteAccount = async () => {
+    const deletedUserId = user?.id;
     const ok = await api.deleteAccount(user?.username);
     if (ok) {
+      // The account's health diary is removed from this device as well (the server copy goes with the account).
+      if (deletedUserId) {
+        try {
+          clearDiary(localStorage, deletedUserId);
+        } catch {
+          // storage may be unavailable
+        }
+      }
       setUser(null);
     }
     return ok;

@@ -197,7 +197,26 @@ export function validateSnapshot(snapshot: StoreSnapshot, manifest?: BackupManif
   return { ok: problems.length === 0, counts, problems: [...new Set(problems)] };
 }
 
-export function backupFileName(date = new Date()): string {
+/**
+ * Names carry the time and, for copies taken after a suspicious loss of data, a visible marker:
+ *   vnuchok-backup-<UTC time>-<id>.vnbk    — good copy
+ *   vnuchok-suspect-<UTC time>-<id>.vnbk   — taken after a collapse of the data (see retention.ts)
+ */
+export function backupFileName(date = new Date(), opts: { suspect?: boolean; random?: string } = {}): string {
   const stamp = date.toISOString().replace(/[-:]/g, '').replace(/\.\d+Z$/, 'Z');
-  return `vnuchok-backup-${stamp}-${crypto.randomBytes(3).toString('hex')}.vnbk`;
+  const id = opts.random ?? crypto.randomBytes(3).toString('hex');
+  return `${opts.suspect ? 'vnuchok-suspect' : 'vnuchok-backup'}-${stamp}-${id}.vnbk`;
+}
+
+const BACKUP_NAME_RE = /^vnuchok-(backup|suspect)-(\d{8}T\d{6}Z)-[0-9a-f]{6}\.vnbk$/;
+
+export const isBackupName = (name: string) => BACKUP_NAME_RE.test(name);
+export const isSuspectBackupName = (name: string) => BACKUP_NAME_RE.exec(name)?.[1] === 'suspect';
+
+/** UTC time encoded in a backup name (ms), or null for foreign files. */
+export function backupTimestampOf(name: string): number | null {
+  const m = BACKUP_NAME_RE.exec(name);
+  if (!m) return null;
+  const s = m[2];
+  return Date.UTC(+s.slice(0, 4), +s.slice(4, 6) - 1, +s.slice(6, 8), +s.slice(9, 11), +s.slice(11, 13), +s.slice(13, 15));
 }
