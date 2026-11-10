@@ -1554,6 +1554,11 @@ export const ChatView: React.FC<ChatViewProps> = ({
                         Ответ из встроенной базы знаний Винни: ИИ при этом не использовался.
                       </p>
                     )}
+                    {msg.source === 'safety' && (
+                      <p className="w-full text-sm font-semibold text-slate-700 dark:text-slate-200" data-testid="safety-source">
+                        Это готовый ответ по правилам безопасности «Внучка», а не рекомендация врача. ИИ при этом не использовался.
+                      </p>
+                    )}
                     <button
                       onClick={() => handleSpeak(msg.id, msg.text)}
                       className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-extrabold transition-colors cursor-pointer ${

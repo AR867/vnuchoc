@@ -55,6 +55,8 @@ import { startDeletionJournal, StartupRefused, type JournalRuntime } from './ser
 import { deleteAccount, revokeHealthConsent } from './server/deletion/lifecycle.ts';
 import { JournalUnavailableError } from './server/deletion/journal.ts';
 import { buildAssetLinks, buildAasa } from './server/androidLinks.ts';
+import { detectEmergency, emergencyReply, guardAnswer, HEALTH_POLICY_PROMPT, GENERAL_HONESTY_PROMPT } from './server/assistantSafety.ts';
+import { looksLikeHealthQuestion } from './src/utils/healthSafety.ts';
 import { CACHE_TTL_MS, makeFetchText, newsSourcesFromEnv, refreshNews, toApiResponse, type NewsCache } from './server/news.ts';
 import { HEALTH_DIARY_CONSENT_VERSION } from './src/utils/healthDiary.ts';
 import { isDemoRecordId } from './src/utils/healthDiaryStorage.ts';
@@ -471,6 +473,8 @@ function getGeminiClient(): GoogleGenAI | null {
   return new GoogleGenAI({
     apiKey,
     httpOptions: {
+      // GEMINI_API_BASE_URL: a staging / test double of the model endpoint. Never set it in production.
+      ...(process.env.GEMINI_API_BASE_URL ? { baseUrl: process.env.GEMINI_API_BASE_URL } : {}),
       headers: {
         'User-Agent': 'aistudio-build',
       },
@@ -501,7 +505,11 @@ const VINNI_SYSTEM_PROMPT = `Ты — Винни, доброжелательны
 6. НИКОГДА не проси у пользователя пароли, коды из СМС, PIN-коды, полные номера банковских карт или паспортные данные.
 7. В экстренных случаях (угроза жизни, пожар, сильное недомогание, преступление) советуй немедленно звонить в экстренные службы: 112 (единый номер), 103 (скорая помощь), 102 (полиция).
 8. Если информации недостаточно, задай один понятный уточняющий вопрос. Не перегружай текстом.
-9. Не выдавай себя за живого человека или настоящего родственника пользователя — ты добрый робот-помощник Винни.`;
+9. Не выдавай себя за живого человека или настоящего родственника пользователя — ты добрый робот-помощник Винни.
+
+${HEALTH_POLICY_PROMPT}
+
+${GENERAL_HONESTY_PROMPT}`;
 
 // ----------------- API Endpoints -----------------
 
@@ -604,6 +612,23 @@ app.get('/api/feedback/stats', ah(async (_req: Request, res: Response) => {
 // AI Chat endpoint (supports text + optional screenshot image for "Покажи, что у тебя на экране")
 app.post('/api/chat', async (req: Request, res: Response) => {
   const clientIp = req.ip || req.socket.remoteAddress || 'unknown';
+
+  // Server-side safety (audit B-05): a message that describes a danger happening NOW gets a fixed answer with
+  // 112/103 at once — no model, no budget, and not even the rate limit may stand in the way of it.
+  const emergency = detectEmergency(typeof req.body?.message === 'string' ? sanitizeText(req.body.message, 2600) : '');
+  if (emergency) {
+    const fixed = emergencyReply(emergency);
+    console.info(`[safety] экстренный ответ без обращения к модели (${emergency})`);
+    return res.json({
+      answer: fixed.answer,
+      relatedInstructions: [],
+      quickPhones: fixed.quickPhones,
+      followUpQuestions: [],
+      source: 'safety',
+      safety: { level: 'emergency', kind: emergency },
+    });
+  }
+
   const allowance = aiBudgetLimiter.checkRequest(clientIp);
   if (!allowance.allowed) {
     return res.status(429).json({
@@ -653,6 +678,38 @@ app.post('/api/chat', async (req: Request, res: Response) => {
     icon: inst.icon || '📘',
   }));
 
+  // A health question — by this message or by the last turns of the conversation — gets the strict policy and a checked
+  // answer; every answer (cloud or built-in) passes through the same guard before it leaves the server.
+  const historyTurns: Array<{ role?: string; content?: string }> = Array.isArray(history) ? history.slice(-6) : [];
+  const recentUserText = historyTurns.map((t) => String(t?.content ?? '')).join('\n');
+  const isHealth = looksLikeHealthQuestion(rawMessage) || historyTurns.filter((t) => t?.role === 'user').slice(-2).some((t) => looksLikeHealthQuestion(String(t?.content ?? '')));
+  const finish = (
+    payload: { answer: string; relatedInstructions: unknown; quickPhones: unknown; followUpQuestions: unknown; source: 'gemini' | 'knowledge_base' },
+    known: string,
+    fallbackReason?: 'no_api_key' | 'daily_budget' | 'ai_error' | 'empty_ai_reply'
+  ) => {
+    const g = guardAnswer(payload.answer, { isHealth, known });
+    if (g.replaced || g.linksRemoved || g.phonesRemoved) {
+      console.info(`[safety] ответ изменён: заменён=${g.replaced} нарушения=${g.violations.join(',') || '-'} ссылок убрано=${g.linksRemoved} номеров убрано=${g.phonesRemoved}`);
+    }
+    return res.json({
+      ...payload,
+      answer: g.answer,
+      quickPhones: g.quickPhones ?? payload.quickPhones,
+      relatedInstructions: g.replaced ? [] : payload.relatedInstructions,
+      followUpQuestions: g.replaced ? [] : payload.followUpQuestions,
+      source: g.replaced ? 'safety' : payload.source,
+      ...(fallbackReason ? { fallbackReason } : {}),
+      ...(isHealth ? { safety: { level: 'health', replaced: g.replaced } } : {}),
+    });
+  };
+  const answerLocally = (reason: 'no_api_key' | 'daily_budget' | 'ai_error' | 'empty_ai_reply') => {
+    const localResult = generateSmartVinniAnswer(rawMessage, history, hasImage);
+    const answer = formatVinniAnswerByDetailMode(localResult.answer, selectedMode);
+    // The built-in engine's own texts are verified content: its links and numbers are kept, its health wording is checked.
+    return finish({ ...localResult, answer }, answer, reason);
+  };
+
   const ai = getGeminiClient();
   if (!ai || !allowance.useCloud) {
     if (!allowance.useCloud) {
@@ -660,11 +717,7 @@ app.post('/api/chat', async (req: Request, res: Response) => {
     } else {
       console.info('[Gemini AI] No API key configured, answering with verified local Vinni Brain');
     }
-    const localResult = generateSmartVinniAnswer(rawMessage, history, hasImage);
-    return res.json({
-      ...localResult,
-      answer: formatVinniAnswerByDetailMode(localResult.answer, selectedMode),
-    });
+    return answerLocally(!allowance.useCloud ? 'daily_budget' : 'no_api_key');
   }
 
   const enrichedSystemInstruction = knowledge.ragContextText
@@ -706,28 +759,22 @@ app.post('/api/chat', async (req: Request, res: Response) => {
       replyText = (fallbackResponse.text || '').trim();
     }
 
-    if (!replyText) {
-      const localResult = generateSmartVinniAnswer(rawMessage, history, hasImage);
-      return res.json({
-        ...localResult,
-        answer: formatVinniAnswerByDetailMode(localResult.answer, selectedMode),
-      });
-    }
+    if (!replyText) return answerLocally('empty_ai_reply');
 
-    return res.json({
-      answer: replyText,
-      relatedInstructions,
-      quickPhones: knowledge.quickPhones,
-      followUpQuestions: knowledge.followUpQuestions,
-      source: 'gemini',
-    });
+    // Links and numbers may only come from the question, the conversation or the verified knowledge given to the model.
+    return finish(
+      {
+        answer: replyText,
+        relatedInstructions,
+        quickPhones: knowledge.quickPhones,
+        followUpQuestions: knowledge.followUpQuestions,
+        source: 'gemini',
+      },
+      `${rawMessage}\n${recentUserText}\n${knowledge.ragContextText}\n${JSON.stringify(knowledge.quickPhones)}`
+    );
   } catch (err: any) {
     console.warn('[Gemini AI] Cloud models unavailable, answering via Vinni Knowledge Engine:', err?.message);
-    const localResult = generateSmartVinniAnswer(rawMessage, history, hasImage);
-    return res.json({
-      ...localResult,
-      answer: formatVinniAnswerByDetailMode(localResult.answer, selectedMode),
-    });
+    return answerLocally('ai_error');
   }
 });
 

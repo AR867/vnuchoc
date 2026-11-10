@@ -17,7 +17,7 @@ export interface ChatResponse {
   relatedInstructions?: VinniRelatedInstruction[];
   quickPhones?: VinniQuickPhone[];
   followUpQuestions?: string[];
-  source?: 'gemini' | 'knowledge_base';
+  source?: 'gemini' | 'knowledge_base' | 'safety';
   /** set by the client when the server could not answer and the built-in knowledge base was used instead */
   degraded?: 'server_unavailable' | 'network_error';
   error?: string;

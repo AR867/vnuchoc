@@ -129,7 +129,7 @@ export interface ChatMessage {
   }>;
   followUpQuestions?: string[];
   /** where the answer came from (absent for older saved messages) */
-  source?: 'gemini' | 'knowledge_base';
+  source?: 'gemini' | 'knowledge_base' | 'safety';
 }
 
 export interface Conversation {
