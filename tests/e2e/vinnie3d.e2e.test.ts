@@ -577,3 +577,74 @@ test('регистрация и вход через интерфейс рабо�
     await ctx.close();
   }
 });
+
+// ------------------------------------------------------------------------------------------------ keyboard and text size
+
+test('клавиатура: фокус виден на кнопках главной и на Винни; «Спросить Винни» открывается клавишей Enter', { ...T, skip }, async () => {
+  const { ctx, page, errors } = await newPage();
+  try {
+    await page.goto(`${server.baseUrl}/`, { waitUntil: 'networkidle' });
+    await waitRender(page, 'webgl');
+    const seen: Record<string, boolean> = {};
+    for (let i = 0; i < 60 && !(seen['Спросить Винни'] && seen['Винни: нажмите']); i++) {
+      await page.keyboard.press('Tab');
+      // «Кольцо» = внешний вид ИЗМЕНИЛСЯ из-за фокуса (у основной кнопки и без фокуса есть тень, поэтому
+      // просто «есть box-shadow» ничего не доказывает): сравниваем элемент в фокусе и сразу после blur().
+      const info = await page.evaluate(() => {
+        const el = document.activeElement as HTMLElement;
+        const look = () => {
+          const cs = getComputedStyle(el);
+          // an outline only counts when it is really drawn (with `outline-style: none` the browser still reports
+          // a differing «width» for focused and unfocused states, which is not a visible ring)
+          const outline = cs.outlineStyle !== 'none' ? `${cs.outlineStyle}|${cs.outlineWidth}|${cs.outlineColor}` : 'none';
+          return `${cs.boxShadow}|${outline}`;
+        };
+        const focused = look();
+        el.blur();
+        const unfocused = look();
+        el.focus();
+        return { name: (el.getAttribute('aria-label') || el.textContent || '').trim().slice(0, 60), ring: focused !== unfocused, inHero: Boolean(el.closest('section[aria-labelledby="home-hero-title"]')) };
+      });
+      for (const key of ['Спросить Винни', 'Винни: нажмите']) {
+        // the page has several buttons with similar names: only the ones inside the NEW hero count
+        if (info.inHero && info.name.includes(key)) {
+          assert.ok(info.ring, `у «${key}» при фокусе с клавиатуры нет видимого кольца`);
+          seen[key] = true;
+        }
+      }
+    }
+    assert.ok(seen['Спросить Винни'] && seen['Винни: нажмите'], 'обе кнопки достижимы клавишей Tab');
+    // keyboard-only: reach «Спросить Винни» and press Enter
+    await page.goto(`${server.baseUrl}/`, { waitUntil: 'networkidle' });
+    await hero(page).getByRole('button', { name: 'Спросить Винни' }).focus();
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(() => location.search.includes('view=chat'), null, { timeout: 5_000 });
+    assert.deepEqual(errors, []);
+  } finally {
+    await ctx.close();
+  }
+});
+
+test('самый крупный текст (XXL) на телефоне: нет горизонтальной прокрутки, главная кнопка и Винни доступны', { ...T, skip }, async () => {
+  const { ctx, page, errors } = await newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true }, () => {
+    localStorage.setItem('vnuchok_app_settings_v2', JSON.stringify({ fontSize: 'xxl' }));
+  });
+  try {
+    await page.goto(`${server.baseUrl}/`, { waitUntil: 'networkidle' });
+    await waitRender(page, 'webgl');
+    assert.equal(await page.evaluate(() => document.documentElement.getAttribute('data-fontsize')), 'xxl');
+    assert.equal(await page.evaluate(() => parseFloat(getComputedStyle(document.documentElement).fontSize)), 26, 'корневой размер шрифта 26 px');
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    assert.ok(overflow <= 1, `горизонтальная прокрутка: ${overflow}px`);
+    const cta = hero(page).getByRole('button', { name: 'Спросить Винни' });
+    await cta.scrollIntoViewIfNeeded();
+    const box = await cta.boundingBox();
+    assert.ok(box && box.x >= 0 && box.x + box.width <= 391, 'кнопка целиком в ширине экрана');
+    // the heading really grew with the setting (rem-based, not fixed px)
+    const h1 = await page.getByRole('heading', { level: 1 }).evaluate((e: HTMLElement) => parseFloat(getComputedStyle(e).fontSize));
+    assert.ok(h1 >= 26 * 1.875 - 1, `заголовок следует настройке размера текста: ${h1}px`);
+    assert.deepEqual(errors, []);
+  } finally {
+    await ctx.close();
+  }
+});
