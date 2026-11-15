@@ -432,3 +432,59 @@ test('Vinni 3D Studio: обычному человеку недоступна и
     await ctx.close();
   }
 });
+
+// ------------------------------------------------------------------------------------------------ resources and errors
+
+test('утечки: многократная пересборка сцены (смена качества) не оставляет лишних живых WebGL-контекстов', { ...T, skip }, async () => {
+  const { ctx, page, errors } = await newPage({}, () => {
+    const orig = HTMLCanvasElement.prototype.getContext;
+    (window as any).__gls = [] as WebGLRenderingContext[];
+    HTMLCanvasElement.prototype.getContext = function (this: HTMLCanvasElement, type: string, ...rest: unknown[]) {
+      const r = (orig as any).call(this, type, ...rest);
+      if (r && /webgl/i.test(type) && !(window as any).__gls.includes(r)) (window as any).__gls.push(r);
+      return r;
+    } as any;
+  });
+  try {
+    await page.goto(`${server.baseUrl}/?view=settings`, { waitUntil: 'networkidle' });
+    await waitRender(page, 'webgl');
+    for (const q of ['low', 'high', 'medium', 'low', 'high', 'medium']) {
+      await page.getByTestId(`vinni3d-quality-${q}`).click();
+      await waitDiag(page, 'tier', { eq: q }, 40_000);
+      await waitRender(page, 'webgl');
+    }
+    await page.waitForTimeout(500);
+    const { created, live } = await page.evaluate(() => {
+      const all = (window as any).__gls as WebGLRenderingContext[];
+      return { created: all.length, live: all.filter((g) => !g.isContextLost()).length };
+    });
+    assert.ok(created >= 6, `сцена действительно пересоздавалась (контекстов создано: ${created})`);
+    assert.ok(live <= 1, `утечка контекстов: живых ${live} из ${created}`);
+    assert.deepEqual(errors, []);
+  } finally {
+    await ctx.close();
+  }
+});
+
+test('ошибки загрузки модели: файла нет или он испорчен — плоский Винни, приложение работает, в консоли нет необработанных ошибок', { ...T, skip }, async () => {
+  for (const [label, handler] of [
+    ['модель недоступна (сеть)', (route: any) => route.abort('connectionrefused')],
+    ['модель недоступна (404)', (route: any) => route.fulfill({ status: 404, body: 'no' })],
+    ['файл испорчен', (route: any) => route.fulfill({ status: 200, contentType: 'model/gltf-binary', body: Buffer.from('это не glTF, а просто текст') })],
+  ] as const) {
+    const { ctx, page, errors } = await newPage();
+    try {
+      await page.route('**/models/*.glb', handler);
+      await page.goto(`${server.baseUrl}/`, { waitUntil: 'networkidle' });
+      await waitRender(page, 'fallback', 40_000);
+      assert.ok((await vinnie(page).locator('svg').count()) > 0, `${label}: вместо 3D — прежний Винни`);
+      assert.notEqual((await vinnie(page).getAttribute('data-vinnie-reason')) ?? '', '', `${label}: причина указана`);
+      // the application keeps working: the big button still opens the assistant
+      await page.getByRole('button', { name: 'Спросить Винни' }).first().click();
+      await page.waitForFunction(() => location.search.includes('view=chat'), null, { timeout: 8_000 });
+      assert.deepEqual(errors, [], label);
+    } finally {
+      await ctx.close();
+    }
+  }
+});
