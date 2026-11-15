@@ -138,13 +138,17 @@ export class VinniAnimationController {
     const def = CLIPS[req.id];
     const base = req.durationMs ?? (def.durationMs > 0 ? def.durationMs : 3000);
     const d = this.gestures.request({ ...req, durationMs: base / this.speed }, this.nowMs);
-    if (d.status === 'started' || d.status === 'interrupted') this.emitGestureEffects(req.id);
+    if (d.status === 'started' || d.status === 'interrupted') this.emitGestureEffects(req.id, !!req.fresh);
     return d;
   }
 
-  private emitGestureEffects(id: ClipId): void {
+  /** `fresh`: the very first appearance. A plain greeting later on does not rise out of the glow again. */
+  private emitGestureEffects(id: ClipId, fresh = false): void {
     this.effects.push({ op: 'stop', owner: id });
-    for (const e of CLIPS[id].effects ?? []) this.effects.push({ op: 'start', request: { ...e } });
+    for (const e of CLIPS[id].effects ?? []) {
+      if (id === 'greeting' && e.kind === 'appear' && !fresh) continue;
+      this.effects.push({ op: 'start', request: { ...e } });
+    }
   }
 
   cancelGesture(): void {

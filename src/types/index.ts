@@ -20,6 +20,7 @@ export type ViewType =
   | 'family'
   | 'feedback'
   | 'admin_status'
+  | 'vinni_studio'
   | 'contacts'
   | 'privacy'
   | 'not_found';
@@ -205,6 +206,21 @@ export interface AppSettings {
   vinniVisualIntensity?: 'minimal' | 'medium' | 'full';
   vinniInteractive?: boolean;
   vinniAccessory?: 'classic' | 'academic' | 'guardian' | 'festive' | 'cosmos';
+  // Vinni 3D (December 2026): see docs/vinni3d
+  /** real 3D Vinni on (default on); off = the flat Vinni */
+  vinni3d?: boolean;
+  /** «lightweight Vinni»: the flat illustration, no 3D at all */
+  vinniLite?: boolean;
+  /** 3D quality: automatic by the device, or a fixed tier */
+  vinniQuality?: 'auto' | 'high' | 'medium' | 'low';
+  /** soft effects (aura, sparkles, hearts, confetti…) */
+  vinniEffects?: boolean;
+  /** far fewer particles */
+  vinniReduceParticles?: boolean;
+  /** Vinni stands still in still poses (without changing the rest of the app) */
+  vinniReduceMovement?: boolean;
+  /** the rising-out-of-the-glow appearance at the first launch */
+  vinniWelcomeAnimation?: boolean;
   vinniDetailMode?: 'simple' | 'step_by_step' | 'brief' | 'detailed';
   homeBlocks?: Partial<HomeBlocksConfig>;
   morningBriefingBlocks?: Partial<MorningBriefingBlocksConfig>;

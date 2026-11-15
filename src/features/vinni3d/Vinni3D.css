@@ -1,0 +1,40 @@
+/* Vinni 3D: only what Tailwind utilities do not express. */
+.vinni3d-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  transition: opacity 260ms ease;
+}
+/* the canvas waits invisibly while the model loads; the flat Vinni stands in */
+.vinni3d-canvas[data-ready='false'] {
+  opacity: 0;
+}
+.vinni3d-stage {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  /* vertical scrolling always belongs to the page; only a horizontal drag turns Vinni */
+  touch-action: pan-y;
+  -webkit-tap-highlight-color: transparent;
+}
+.vinni3d-fallback {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  transition: opacity 260ms ease;
+}
+.vinni3d-fallback[data-hidden='true'] {
+  opacity: 0;
+  pointer-events: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .vinni3d-canvas,
+  .vinni3d-fallback {
+    transition: none;
+  }
+}

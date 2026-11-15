@@ -223,6 +223,15 @@ test('the greeting appears out of a glow: presence rises from 0, the hand goes u
   assert.ok(a.frame.armLiftR < 0.3, 'hand lowered again');
 });
 
+test('a plain greeting later on does NOT rise out of the glow again: no «appear» effect, only the wave', () => {
+  const a = new VinniAnimationController({ seed: 1 });
+  a.drainEffects();
+  a.playGesture({ id: 'greeting' });
+  const kinds = a.drainEffects().filter((c) => c.op === 'start').map((c) => (c.op === 'start' ? c.request.kind : ''));
+  assert.deepEqual(kinds, ['wave']);
+  assert.ok(a.frame.presence === 1, 'and does not shrink the character');
+});
+
 test('the greeting sequence includes a blink', () => {
   const a = new VinniAnimationController({ seed: 1 });
   a.appear();

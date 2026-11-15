@@ -32,6 +32,13 @@ const DEFAULT_SETTINGS: AppSettings = {
   vinniSize: 'normal',
   vinniVisualIntensity: 'full',
   vinniInteractive: true,
+  vinni3d: true,
+  vinniLite: false,
+  vinniQuality: 'auto',
+  vinniEffects: true,
+  vinniReduceParticles: false,
+  vinniReduceMovement: false,
+  vinniWelcomeAnimation: true,
 };
 
 const STORAGE_KEY = 'vnuchok_app_settings_v2';

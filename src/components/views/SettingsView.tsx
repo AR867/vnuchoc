@@ -14,6 +14,7 @@ import {
 import { useSettings } from '../../context/SettingsContext';
 import { PWAInstallButton } from '../pwa/PWAInstallButton';
 import { VinniMascot, VinniSectionCompanion } from '../VinniMascot';
+import { Vinni3DSettingsPanel } from '../../features/vinni3d/Vinni3DSettingsPanel';
 
 interface SettingsViewProps {
   onReturnHome: () => void;
@@ -241,6 +242,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onReturnHome }) => {
           </div>
         </div>
       </section>
+
+      <Vinni3DSettingsPanel />
 
       <div className="space-y-4">
         {/* 0. Simplified Mode (Упрощённый режим) */}

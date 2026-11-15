@@ -2,9 +2,10 @@
  * Home · first screen. One calm picture: a greeting, the 3D Vinnie, one big «Спросить Винни» button and
  * three more big ways in. Everything is in rem (follows the text-size setting) and reachable in 1–2 taps.
  */
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { BookOpen, MessageSquare, Phone, Users, Siren, Accessibility, Sparkles, Smile, Globe2 } from 'lucide-react';
 import { Vinnie3D } from '../../vinnie3d/Vinnie3D';
+import { pointVinniAt } from '../../features/vinni3d/pointAt.ts';
 import { VinniMascot } from '../VinniMascot';
 import { Button, Card, Notice } from '../ui';
 import type { ViewType } from '../../types';
@@ -40,6 +41,7 @@ function useWideScreen(): boolean {
 export const HomeHero: React.FC<HomeHeroProps> = ({ userName, supportText, playGreeting, onAsk, onNavigate, onClickSound, onActivateExtra }) => {
   const wide = useWideScreen();
   const [hintOpen, setHintOpen] = useState(false);
+  const askRef = useRef<HTMLDivElement>(null);
   const [reaction, setReaction] = useState<{ type: 'greeting'; nonce: number } | null>(playGreeting ? { type: 'greeting', nonce: 1 } : null);
 
   // Vinnie greets a person once per browser session, when they appear on the home screen signed in
@@ -74,6 +76,8 @@ export const HomeHero: React.FC<HomeHeroProps> = ({ userName, supportText, playG
             reaction={reaction}
             listenToBus
             onActivate={() => {
+              // opening the hint: Vinnie also points at the big «Спросить Винни» button
+              if (!hintOpen) requestAnimationFrame(() => pointVinniAt(askRef.current));
               setHintOpen((v) => !v);
               onActivateExtra?.();
             }}
@@ -92,9 +96,11 @@ export const HomeHero: React.FC<HomeHeroProps> = ({ userName, supportText, playG
             <p className="text-base leading-relaxed text-slate-700 dark:text-slate-200">{supportText}</p>
           </div>
 
-          <Button size="lg" fullWidth icon={<MessageSquare className="h-7 w-7" />} onClick={() => { onClickSound?.(); onAsk(); }}>
-            Спросить Винни
-          </Button>
+          <div ref={askRef}>
+            <Button size="lg" fullWidth icon={<MessageSquare className="h-7 w-7" />} onClick={() => { onClickSound?.(); onAsk(); }}>
+              Спросить Винни
+            </Button>
+          </div>
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
             <Button variant="secondary" size="md" icon={<BookOpen className="h-6 w-6 text-sky-700 dark:text-sky-300" />} onClick={() => go('instructions')}>

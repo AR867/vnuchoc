@@ -14,6 +14,8 @@ import {
   TrendingUp,
 } from 'lucide-react';
 import { useSettings } from '../../context/SettingsContext';
+// A small calm 3D Vinni next to the title; nothing is shown where 3D is off or unavailable.
+import { Vinni3D } from '../../features/vinni3d/Vinni3D';
 import { useAuth } from '../../context/AuthContext';
 import { HealthDiaryCloudBackup } from '../HealthDiaryCloudBackup';
 import { GuestDiaryImport } from '../GuestDiaryImport';
@@ -309,6 +311,10 @@ const HealthDiaryViewForOwner: React.FC<HealthDiaryViewProps & { ownerId: string
             <p className="text-slate-600 dark:text-slate-300 text-base leading-relaxed">
               Записывайте утреннее и вечернее давление, следите за наглядным линейным графиком и отмечайте вовремя принятые лекарства. Все записи сохраняются на вашем устройстве.
             </p>
+          </div>
+
+          <div className="hidden md:block shrink-0 print:hidden">
+            <Vinni3D size="sm" framing="bust" emotion={22} mode="idle" fallback={<span />} label="Винни рядом, спокойный" />
           </div>
 
           <button

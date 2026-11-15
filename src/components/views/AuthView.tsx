@@ -16,6 +16,7 @@ import {
 import { useAuth } from '../../context/AuthContext';
 import { useSettings } from '../../context/SettingsContext';
 import { VinniSectionCompanion } from '../VinniMascot';
+import { vinnieBus } from '../../vinnie3d/bus.ts';
 
 interface AuthViewProps {
   onSuccess: () => void;
@@ -115,8 +116,10 @@ export const AuthView: React.FC<AuthViewProps> = ({ onSuccess, initialMode = 'lo
         return;
       }
       if (res.success) {
+        vinnieBus.emitUi({ type: 'login-success' });
         onSuccess();
       } else {
+        vinnieBus.emitUi({ type: 'login-error' });
         setErrorCode(
           res.error === 'user_not_found' && res.canRestore ? 'user_not_found_restorable' : res.error || 'login_failed'
         );
@@ -140,8 +143,10 @@ export const AuthView: React.FC<AuthViewProps> = ({ onSuccess, initialMode = 'lo
       const res = await register(cleanUsername, password);
       setLoading(false);
       if (res.success) {
+        vinnieBus.emitUi({ type: 'welcome' });
         onSuccess();
       } else {
+        vinnieBus.emitUi({ type: 'login-error' });
         setErrorCode(res.error || 'register_failed');
         if (res.error === 'username_taken') {
           setError(

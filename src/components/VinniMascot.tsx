@@ -1813,6 +1813,9 @@ export interface VinniSectionCompanionProps {
  * Contextual Section Companion Card for Instructions, News, Academy, Anti-Scam, Planner, Family Circle, Settings, Auth, and Profile.
  * Adapts Vinni's holographic prop, autonomous animation pool, and message to the real section state.
  */
+// The 3D avatar is a separate lazily loaded chunk (a dynamic import also keeps this file free of an import cycle).
+const VinniSectionAvatar3D = React.lazy(() => import('../features/vinni3d/VinniSectionAvatar'));
+
 export const VinniSectionCompanion: React.FC<VinniSectionCompanionProps> = ({
   section,
   scamRiskLevel,
@@ -1874,6 +1877,20 @@ export const VinniSectionCompanion: React.FC<VinniSectionCompanionProps> = ({
     ]
   );
 
+  const flatCompanion = (
+    <VinniMascot
+      size="md"
+      sectionContext={section}
+      autoGreetOnMount={true}
+      initialGreetingState={behavior.recommendedState}
+      eventTriggerKey={eventTriggerKey}
+      hologramProp={behavior.propType}
+      warningAlert={behavior.isWarningAlert}
+      showMiniWorld={false}
+      showStatusCard={false}
+    />
+  );
+
   return (
     <div
       className={`p-4 sm:p-6 rounded-3xl border shadow-md flex flex-col sm:flex-row items-center justify-between gap-4 sm:gap-5 transition-all duration-300 ${
@@ -1884,17 +1901,16 @@ export const VinniSectionCompanion: React.FC<VinniSectionCompanionProps> = ({
     >
       <div className="flex flex-col sm:flex-row items-center gap-4 sm:gap-5 text-center sm:text-left">
         <div className="w-24 h-24 sm:w-28 sm:h-28 rounded-2xl bg-[#050E24]/70 border border-sky-400/30 flex items-center justify-center shrink-0 overflow-hidden shadow-inner">
-          <VinniMascot
-            size="md"
-            sectionContext={section}
-            autoGreetOnMount={true}
-            initialGreetingState={behavior.recommendedState}
-            eventTriggerKey={eventTriggerKey}
-            hologramProp={behavior.propType}
-            warningAlert={behavior.isWarningAlert}
-            showMiniWorld={false}
-            showStatusCard={false}
-          />
+          {/* The card's own flat Vinni is the stand-in while 3D loads and the answer wherever 3D is off or unavailable. */}
+          <React.Suspense fallback={flatCompanion}>
+            <VinniSectionAvatar3D
+              section={section}
+              recommendedState={behavior.recommendedState}
+              isWarningAlert={behavior.isWarningAlert}
+              eventTriggerKey={eventTriggerKey}
+              fallback={flatCompanion}
+            />
+          </React.Suspense>
         </div>
 
         <div className="space-y-1.5">

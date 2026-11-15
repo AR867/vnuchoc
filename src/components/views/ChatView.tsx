@@ -235,6 +235,7 @@ export const ChatView: React.FC<ChatViewProps> = ({ initialPrompt, onClearInitia
             <Vinnie3D
               height={132}
               mood={status === 'speaking' ? 'speaking' : status === 'thinking' ? 'thinking' : 'idle'}
+              mode={status}
               reaction={reaction}
               listenToBus
               fallback={<VinniMascot size="md" sectionContext="chat" showMiniWorld={false} showStatusCard={false} isListening={speech.listening} isThinking={A.loading} isSpeakingOverride={isSpeaking} />}

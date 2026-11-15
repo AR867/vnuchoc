@@ -2434,6 +2434,15 @@ async function startServer() {
     return res.status(200).send(SELF_HEALING_SW_SCRIPT);
   });
 
+  // Vinni 3D models (1–2 MB, not content-hashed): an hour without asking the server, then a day of
+  // serve-while-refreshing; the ETag makes a changed model arrive within the hour.
+  const applyModelHeaders = (res: Response, filePath: string) => {
+    if (/[\\/]models[\\/][^\\/]+\.glb$/.test(filePath)) {
+      res.setHeader('Content-Type', 'model/gltf-binary');
+      res.setHeader('Cache-Control', 'public, max-age=3600, stale-while-revalidate=86400');
+    }
+  };
+
   const publicPath = path.join(__dirname, 'public');
   if (fs.existsSync(publicPath)) {
     app.use(express.static(publicPath, {
@@ -2441,6 +2450,7 @@ async function startServer() {
         if (filePath.endsWith('.webmanifest')) {
           res.setHeader('Content-Type', 'application/manifest+json');
         }
+        applyModelHeaders(res, filePath);
       },
     }));
   }
@@ -2501,6 +2511,7 @@ async function startServer() {
         if (filePath.endsWith('index.html') || filePath.endsWith('sw.js')) {
           res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0');
         }
+        applyModelHeaders(res, filePath);
       },
     }));
 

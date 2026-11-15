@@ -28,6 +28,8 @@ import { FamilyCircleView } from './components/views/FamilyCircleView';
 import { FeedbackCenterView } from './components/views/FeedbackCenterView';
 import { VideoLibraryView } from './components/views/VideoLibraryView';
 import { AdminPlatformStatusView } from './components/views/AdminPlatformStatusView';
+import { canOpenVinniStudio } from './features/vinni3d/studio/studioAccess';
+const VinniStudio = React.lazy(() => import('./features/vinni3d/studio/VinniStudio'));
 import { VinniOnboardingTourModal } from './components/VinniOnboardingTourModal';
 import { OfflineIndicator } from './components/pwa/OfflineIndicator';
 import { VinniFaceIcon } from './components/VinniMascot';
@@ -59,6 +61,7 @@ const VALID_VIEWS: ViewType[] = [
   'family',
   'feedback',
   'admin_status',
+  'vinni_studio',
   'not_found',
 ];
 
@@ -503,6 +506,12 @@ function AppContent() {
 
           {currentView === 'admin_status' && <AdminPlatformStatusView onNavigate={navigateTo} />}
 
+          {currentView === 'vinni_studio' && (
+            <React.Suspense fallback={<div className="p-6 text-slate-600">Загрузка студии…</div>}>
+              <VinniStudio onNavigate={navigateTo} />
+            </React.Suspense>
+          )}
+
           {currentView === 'contacts' && <ContactsView />}
 
           {currentView === 'privacy' && <PrivacyView />}
@@ -629,6 +638,11 @@ function AppContent() {
           <button onClick={() => navigateTo('admin_status')} className="hover:text-sky-500">
             Статус платформы
           </button>
+          {canOpenVinniStudio(user) && (
+            <button onClick={() => navigateTo('vinni_studio')} className="hover:text-sky-500" data-testid="footer-vinni-studio">
+              Vinni 3D Studio
+            </button>
+          )}
           <button onClick={() => navigateTo('contacts')} className="hover:text-sky-500">
             Контакты
           </button>
