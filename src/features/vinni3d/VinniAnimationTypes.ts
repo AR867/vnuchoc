@@ -68,6 +68,8 @@ export interface VinniFrame extends VinniePose {
   // ---- cheeks
   cheekL: number;
   cheekR: number;
+  /** 0 = just a glow, 1 = fully there: scales the character up out of the light (used by the appearance sequence) */
+  presence: number;
 }
 
 export const REST_FRAME: Readonly<VinniFrame> = Object.freeze({
@@ -78,7 +80,7 @@ export const REST_FRAME: Readonly<VinniFrame> = Object.freeze({
   blinkL: 0, blinkR: 0, squint: 0, lidsWide: 0, lidSad: 0, lidAngry: 0, sleepy: 0,
   browL: 0, browR: 0, browTilt: 0,
   mouthRound: 0, mouthWide: 0, mouthPucker: 0, mouthSkew: 0, mouthLaugh: 0, mouthPress: 0,
-  cheekL: 0, cheekR: 0,
+  cheekL: 0, cheekR: 0, presence: 1,
 });
 
 export const FRAME_KEYS = Object.keys(REST_FRAME) as Array<keyof VinniFrame>;
@@ -96,7 +98,7 @@ export const FRAME_LIMITS: Partial<Record<keyof VinniFrame, readonly [number, nu
   blinkL: [0, 1], blinkR: [0, 1], squint: [0, 1], lidsWide: [0, 1], lidSad: [0, 1], lidAngry: [0, 1], sleepy: [0, 1],
   browL: [-1, 1], browR: [-1, 1], browTilt: [-1, 1],
   mouthRound: [0, 1], mouthWide: [0, 1], mouthPucker: [0, 1], mouthSkew: [-1, 1], mouthLaugh: [0, 1], mouthPress: [0, 1],
-  cheekL: [0, 1], cheekR: [0, 1],
+  cheekL: [0, 1], cheekR: [0, 1], presence: [0, 1],
 };
 
 export function clampFrame(f: VinniFrame): VinniFrame {
@@ -116,7 +118,7 @@ const RATES: Partial<Record<keyof VinniFrame, number>> = {
   happy: 10, lookX: 9, lookY: 9, browL: 14, browR: 14, browTilt: 11, cheekL: 10, cheekR: 10,
   armLiftL: 7, armLiftR: 7, armSwingL: 12, armSwingR: 12, armFwdL: 7, armFwdR: 7, elbowL: 9, elbowR: 9, wristL: 10, wristR: 10,
   fingerL: 12, fingerR: 12, pointL: 12, pointR: 12,
-  bob: 10, squash: 10, antenna: 8, glow: 6, blush: 5, crouch: 7, legL: 8, legR: 8, kneeL: 8, kneeR: 8,
+  bob: 10, squash: 10, antenna: 8, glow: 6, blush: 5, crouch: 7, legL: 8, legR: 8, kneeL: 8, kneeR: 8, presence: 4.5,
 };
 const DEFAULT_RATE = 8;
 
@@ -158,8 +160,12 @@ export interface ClipContext {
   motion: number;
   /** user scale of the movement, 0.4..1.4 */
   intensity: number;
-  /** extra: where to point (−1 … 1 across the screen), for the pointing clip */
+  /** where to point (−1 … 1 across the screen, y up), for the pointing clip */
   aim?: { x: number; y: number };
+  /** real audio level 0..1: speech loudness while speaking, microphone loudness while listening; undefined = no audio */
+  level?: number;
+  /** true when the clip was started as the very first appearance (rises out of the glow) */
+  fresh?: boolean;
 }
 
 export type ClipFn = (c: ClipContext) => Partial<VinniFrame>;
@@ -175,6 +181,11 @@ export interface ClipDefinition {
   cooldownMs: number;
   /** may wait in the queue behind a stronger clip for at most this long, then it is dropped */
   queueTtlMs: number;
+  /** how long the clip takes to fade in / out when it starts or ends (one-shots only) */
+  attackMs: number;
+  releaseMs: number;
+  /** effects requested when the clip starts */
+  effects?: EffectRequest[];
   fn: ClipFn;
 }
 
@@ -193,6 +204,8 @@ export type EffectKind =
 
 export interface EffectRequest {
   kind: EffectKind;
+  /** who asked (a clip, an emotion, the interaction layer); the owner can stop its effects as a group */
+  owner?: string;
   /** 0..1 */
   strength: number;
   /** css colour for tinted effects */
@@ -200,3 +213,8 @@ export interface EffectRequest {
   /** ms; 0 = until cancelled */
   durationMs?: number;
 }
+
+/** What the animation controller hands to the effect controller each frame. */
+export type EffectCommand =
+  | { op: 'start'; request: EffectRequest }
+  | { op: 'stop'; owner: string };

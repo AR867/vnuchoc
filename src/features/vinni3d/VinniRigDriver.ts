@@ -63,6 +63,8 @@ export class VinniRigDriver {
     const keep = 1 / Math.sqrt(squash); // breathing keeps the volume: taller = a bit narrower
 
     // ---- body
+    const pres = 0.78 + 0.22 * f.presence;
+    this.model.root.scale.setScalar(pres);
     this.offset('Hips', f.hipSway, f.bob * 0.9 - f.crouch * 0.14, 0);
     this.rot('Hips', 0, f.bodyYaw, 0);
     this.rot('Spine', f.spineBend * 0.55, f.spineTwist * 0.5, f.bodyTilt * 0.6);
@@ -155,7 +157,7 @@ export class VinniRigDriver {
       if (this.cheekMesh) this.cheekMesh.visible = f.blush > 0.02;
     }
     // ---- glow
-    const k = 0.35 + 1.3 * Math.min(1.2, Math.max(0, f.glow));
+    const k = (0.35 + 1.3 * Math.min(1.2, Math.max(0, f.glow))) * (0.55 + 0.45 * f.presence) + (1 - f.presence) * 0.9;
     this.look.glowMaterials.forEach((m, i) => {
       m.emissiveIntensity = this.glowBase[i] * k;
     });
