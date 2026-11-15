@@ -62,6 +62,9 @@ test('arms: lift raises the hand on its own side; forward swings it towards +Z; 
   assert.ok(Math.abs(upL('Hand_R').y - rest('Hand_R').y) < 0.01, 'and not the right one');
   const upR = at({ armLiftR: 2.5, elbowR: 0.2 });
   assert.ok(upR('Hand_R').y > rest('Hand_R').y + 0.6 && Math.abs(upR('Hand_L').y - rest('Hand_L').y) < 0.01);
+  // a moderate lift swings the arm OUT to its own side (not across the body): the sideways position tells the direction
+  assert.ok(at({ armLiftL: 1.2 })('Hand_L').x > rest('Hand_L').x + 0.2, 'left arm lifts outwards (+X)');
+  assert.ok(at({ armLiftR: 1.2 })('Hand_R').x < rest('Hand_R').x - 0.2, 'right arm lifts outwards (−X)');
   const fwd = at({ armFwdR: 1.3, elbowR: 0.1 });
   assert.ok(fwd('Hand_R').z > rest('Hand_R').z + 0.3, 'forward = +Z');
   const bent = at({ armFwdL: 1.3, elbowL: 2.0 });

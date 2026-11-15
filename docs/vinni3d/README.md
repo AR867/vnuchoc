@@ -94,7 +94,7 @@ draw calls, треугольники, геометрии, текстуры, св
 
 ```
 node --experimental-strip-types scripts/build-vinni-glb.ts --check          # модель = генератору
-node --experimental-strip-types --test tests/vinni3d/*.test.ts               # 101 тест логики и модели
+node --experimental-strip-types --test tests/vinni3d/*.test.ts               # 111 тестов логики, модели и рига
 node --experimental-strip-types --test --test-concurrency=1 tests/e2e/vinni3d-experience.e2e.test.ts tests/e2e/vinnie3d.e2e.test.ts
 ```
 
