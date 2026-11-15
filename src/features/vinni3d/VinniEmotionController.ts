@@ -230,9 +230,15 @@ export interface EmotionRequestOptions {
   force?: boolean;
   /** false = do not wait in the queue behind a stronger emotion */
   queue?: boolean;
+  /**
+   * priority for THIS request instead of the registry's (1…5). The application uses 4 for reactions to what the person
+   * just did, so they are not stuck behind a small touch reaction, and 5 for warnings, which nothing interrupts.
+   */
+  priority?: number;
 }
 
 interface Active {
+  priority: number;
   def: VinniEmotionDefinition;
   look: EmotionLook;
   startedAt: number;
@@ -240,6 +246,7 @@ interface Active {
   sticky: boolean;
 }
 interface Waiting {
+  priority: number;
   def: VinniEmotionDefinition;
   opts: EmotionRequestOptions;
   expiresAt: number;
@@ -272,7 +279,8 @@ export class EmotionController {
       this.stats.rejectedCooldown++;
       return { status: 'rejected', reason: 'cooldown', code };
     }
-    if (this.active && def.priority < this.active.def.priority) {
+    const priority = opts.priority ?? def.priority;
+    if (this.active && priority < this.active.priority) {
       if (opts.queue === false) {
         this.stats.rejectedPriority++;
         return { status: 'rejected', reason: 'lower-priority', code };
@@ -282,12 +290,12 @@ export class EmotionController {
         this.stats.rejectedPriority++;
         return { status: 'rejected', reason: 'queue-full', code };
       }
-      this.queue.push({ def, opts, expiresAt: now + EMOTION_QUEUE_TTL_MS });
+      this.queue.push({ priority, def, opts, expiresAt: now + EMOTION_QUEUE_TTL_MS });
       this.stats.queued++;
       return { status: 'queued', reason: 'ok', code };
     }
     const interrupted = !!this.active;
-    this.begin(def, opts, now);
+    this.begin(def, opts, now, priority);
     return { status: interrupted ? 'interrupted' : 'started', reason: 'ok', code };
   }
 
@@ -298,14 +306,14 @@ export class EmotionController {
     return this.request(def.code, now, opts);
   }
 
-  private begin(def: VinniEmotionDefinition, opts: EmotionRequestOptions, now: number): void {
+  private begin(def: VinniEmotionDefinition, opts: EmotionRequestOptions, now: number, priority = opts.priority ?? def.priority): void {
     if (this.active) {
       this.previous = this.active;
       this.stats.interrupted++;
     }
     const look = expressionFor(def);
     const hold = opts.holdMs ?? look.holdMs;
-    this.active = { def, look, startedAt: now, endsAt: opts.sticky ? Number.POSITIVE_INFINITY : now + hold, sticky: !!opts.sticky };
+    this.active = { priority, def, look, startedAt: now, endsAt: opts.sticky ? Number.POSITIVE_INFINITY : now + hold, sticky: !!opts.sticky };
     this.lastStart[def.code] = now;
     this.stats.started++;
   }
@@ -332,10 +340,10 @@ export class EmotionController {
     this.stats.dropped += before - this.queue.length;
     if (!this.active && this.queue.length) {
       let best = 0;
-      for (let i = 1; i < this.queue.length; i++) if (this.queue[i].def.priority > this.queue[best].def.priority) best = i;
+      for (let i = 1; i < this.queue.length; i++) if (this.queue[i].priority > this.queue[best].priority) best = i;
       const [w] = this.queue.splice(best, 1);
       const last = this.lastStart[w.def.code];
-      if (w.opts.force || last === undefined || now - last >= w.def.cooldownMs) this.begin(w.def, w.opts, now);
+      if (w.opts.force || last === undefined || now - last >= w.def.cooldownMs) this.begin(w.def, w.opts, now, w.priority);
       else this.stats.dropped++;
     }
   }

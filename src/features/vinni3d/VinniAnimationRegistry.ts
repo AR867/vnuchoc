@@ -449,7 +449,7 @@ export const CLIPS: Readonly<Record<ClipId, ClipDefinition>> = {
   idle: { id: 'idle', kind: 'loop', durationMs: 0, priority: 0, cooldownMs: 0, queueTtlMs: 0, attackMs: 0, releaseMs: 0, fn: idle },
   speaking: { id: 'speaking', kind: 'loop', durationMs: 0, priority: 1, cooldownMs: 0, queueTtlMs: 0, attackMs: 300, releaseMs: 400, fn: speaking },
   listening: { id: 'listening', kind: 'loop', durationMs: 0, priority: 1, cooldownMs: 0, queueTtlMs: 0, attackMs: 350, releaseMs: 400, effects: [fx('listening', 'ring', 0.35)], fn: listening },
-  thinking: { id: 'thinking', kind: 'loop', durationMs: 0, priority: 1, cooldownMs: 0, queueTtlMs: 0, attackMs: 400, releaseMs: 400, effects: [fx('thinking', 'holo', 0.35)], fn: thinking },
+  thinking: { id: 'thinking', kind: 'loop', durationMs: 0, priority: 1, cooldownMs: 0, queueTtlMs: 0, attackMs: 400, releaseMs: 400, effects: [fx('thinking', 'holo', 0.55)], fn: thinking },
   explaining: { id: 'explaining', kind: 'loop', durationMs: 0, priority: 1, cooldownMs: 0, queueTtlMs: 0, attackMs: 350, releaseMs: 400, fn: explaining },
   helping: { id: 'helping', kind: 'loop', durationMs: 0, priority: 2, cooldownMs: 0, queueTtlMs: 0, attackMs: 400, releaseMs: 400, effects: [fx('helping', 'aura', 0.45)], fn: helping },
   warning: { id: 'warning', kind: 'loop', durationMs: 0, priority: 5, cooldownMs: 0, queueTtlMs: 0, attackMs: 250, releaseMs: 500, effects: [fx('warning', 'warning', 0.5), fx('warning', 'shield', 0.4)], fn: warning },

@@ -213,6 +213,10 @@ export class VinniAnimationController {
   setGlow(v: number): void {
     this.glowScale = clamp(v, 0, 1.5);
   }
+  /** Where Vinni was told to point (for the effect that draws a light trail towards it). */
+  get aimPoint(): { x: number; y: number } | undefined {
+    return this.aim;
+  }
   get isReduced(): boolean {
     return this.reduced;
   }

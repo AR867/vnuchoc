@@ -494,6 +494,18 @@ test('priority: a weaker emotion waits behind a stronger one and plays after it'
   assert.equal(e.current?.code, 3, 'the queued emotion shows once the strong one is over');
 });
 
+test('an explicit priority wins over the registry\'s: a reaction (4) beats a touch (3) but never a warning (5)', () => {
+  const e = new EmotionController();
+  assert.equal(e.request(71, 0).status, 'started'); // touch, registry priority 3
+  assert.equal(e.request(5, 100, { priority: 4 }).status, 'interrupted');
+  assert.equal(e.current?.code, 5);
+  assert.equal(e.request(55, 200, { priority: 5 }).status, 'interrupted');
+  assert.equal(e.request(66, 300, { priority: 4 }).status, 'queued', 'waits behind the warning');
+  const plain = new EmotionController();
+  plain.request(71, 0);
+  assert.equal(plain.request(5, 100).status, 'queued', 'without it the registry\'s own priority rules');
+});
+
 test('cooldown: the same emotion cannot restart too soon, but asking again while it shows just extends it', () => {
   const e = new EmotionController();
   assert.equal(e.request(12, 0).status, 'started');

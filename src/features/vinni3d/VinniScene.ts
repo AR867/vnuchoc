@@ -21,6 +21,7 @@ import {
   SRGBColorSpace,
   Scene,
   WebGLRenderer,
+  Vector3,
   type Texture,
 } from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
@@ -71,6 +72,7 @@ export class VinniScene {
   private disposed = false;
   private lights: Array<{ dispose?: () => void }> = [];
   private offContext: () => void;
+  private tmpV = new Vector3();
 
   private constructor(opts: SceneOptions, model: VinniModel) {
     this.tier = opts.tier;
@@ -191,6 +193,19 @@ export class VinniScene {
     this.stage.rotation.y = yaw;
     this.stage.position.y = 0;
     this.renderer.render(this.scene, this.camera);
+  }
+
+  /**
+   * World position of a named part of the model (a bone), for effects that must start at a hand or around the head.
+   * «Head» and «Chest» are shifted from the bone pivot to the middle of the head / the chest light; «Feet» is the floor.
+   */
+  bonePosition(name: string): { x: number; y: number; z: number } | null {
+    if (name === 'Feet') return { x: 0, y: 0.03, z: 0.05 };
+    const b = this.model.bones[name];
+    if (!b) return null;
+    b.getWorldPosition(this.tmpV);
+    const shift = name === 'Head' ? [0, 0.46, 0.1] : name === 'Chest' ? [0, -0.05, 0.4] : [0, 0, 0];
+    return { x: this.tmpV.x + shift[0], y: this.tmpV.y + shift[1], z: this.tmpV.z + shift[2] };
   }
 
   /** Renderer counters (draw calls, triangles, GPU objects) for the performance manager and the tests. */
