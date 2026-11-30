@@ -50,6 +50,14 @@ test('B-06: проверка ссылок различает рабочую, п�
   assert.equal(refused.verdict, 'broken');
 });
 
+test('B-13: страница ограничения с HTTP 200 требует ручной проверки', async () => {
+  for (const destination of ['https://www.gosuslugi.ru/vpn-block?u=1', 'https://block.wink.ru/index.html']) {
+    const result = await checkUrl('https://site.ru/service', async () => ({ status: 200, url: destination }));
+    assert.equal(result.verdict, 'uncertain');
+    assert.equal(result.finalUrl, destination);
+  }
+});
+
 test('B-06: пакетная проверка сохраняет порядок и ограничивает параллельность', async () => {
   let active = 0;
   let peak = 0;
