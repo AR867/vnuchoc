@@ -1228,7 +1228,7 @@ export const DECEMBER_2026_INSTRUCTIONS: Instruction[] = [
     securityTips: 'Никогда не отправляйте фотографии своего паспорта, СНИЛС или банковской карты незнакомым людям в мессенджерах! Храните сканы личных документов только в защищённом разделе «Госуслуги», а не в открытых переписках.',
     relatedInstructionIds: ['yandex-disk-cloud-mail-guide', 'mail-ru-complete-guide', 'max-messenger-guide'],
     verifiedDate: '08.11.2026',
-    sourceUrl: 'https://yandex.ru/support/disk-mobile-android/smart-camera.html',
+    sourceUrl: 'https://yandex.ru/support/yandex-360/customers/disk/app/android/ru/scanner',
     sourceLabel: 'Справка Яндекс Диска (Умный сканер документов) и руководства Android / iOS',
     icon: '📄',
     difficulty: 'easy',

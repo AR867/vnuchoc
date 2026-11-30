@@ -901,7 +901,7 @@ export const SECURITY_HEALTH_PENSIONS_INSTRUCTIONS: Instruction[] = [
     securityTips: 'Специалист СФР на горячей линии 8 (800) 100-00-01 может спросить ваше ФИО, СНИЛС или установленное вами кодовое слово, но НИКОГДА не спрашивает номер вашей банковской карты и коды из СМС!',
     relatedInstructionIds: ['sfr-pension-guide', 'pensions-official-info-guide', 'pensions-application-status-check'],
     verifiedDate: '19.10.2026',
-    sourceUrl: 'https://sfr.gov.ru/about/ip/',
+    sourceUrl: 'https://sfr.gov.ru/eservices/send_appeal',
     sourceLabel: 'Общественная и электронная приёмная СФР (sfr.gov.ru)',
     icon: '🏛️',
     difficulty: 'easy',

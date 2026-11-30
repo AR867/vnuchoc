@@ -408,7 +408,26 @@ test('Vinni 3D Studio: обычному человеку недоступна и
     // a mode, an emotion of the registry, an effect
     await page.getByTestId('studio-mode-sleeping').click();
     await page.waitForFunction(() => document.querySelector('[data-testid="vinni-studio-stage"] [data-vinnie-render]')?.getAttribute('data-vinni3d-mode') === 'sleeping', null, { timeout: 8_000 });
-    await page.getByRole('tab', { name: /11–20/ }).click();
+    const tabs = page.getByRole('tablist', { name: 'Группы эмоций' });
+    await tabs.getByRole('tab', { selected: true }).press('ArrowRight');
+    const selected = tabs.getByRole('tab', { selected: true });
+    assert.match(await selected.innerText(), /11–20/);
+    assert.equal(await selected.evaluate((el: Element) => el === document.activeElement), true);
+    await page.getByRole('tabpanel', { name: /11–20/ }).waitFor();
+
+    // Serve the test-only axe script from the same origin under the application's CSP.
+    const axeUrl = server.baseUrl + '/studio-test-axe.js';
+    await page.route(axeUrl, (route: any) => route.fulfill({
+      path: require_.resolve('axe-core/axe.min.js'), contentType: 'application/javascript',
+    }));
+    await page.addScriptTag({ url: axeUrl });
+    const violations = await page.evaluate(async () => {
+      const result = await (window as any).axe.run('[data-testid="vinni-studio"]', {
+        runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'] },
+      });
+      return result.violations.map((v: any) => ({ id: v.id, targets: v.nodes.map((n: any) => n.target) }));
+    });
+    assert.deepEqual(violations, []);
     await page.getByTestId('studio-emotion-12').click();
     await page.waitForFunction(() => document.querySelector('[data-testid="vinni-studio-stage"] [data-vinnie-render]')?.getAttribute('data-vinni3d-emotion') === '12', null, { timeout: 8_000 });
     await page.getByTestId('studio-emotion-details').waitFor();
