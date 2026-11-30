@@ -28,7 +28,7 @@ test('CSP (модульно): inline-скрипт допускается тол�
   assert.notEqual(inlineScriptHashes(html.replace('console.log(1)', 'console.log(2)'))[0], hashes[0], 'любое изменение скрипта меняет хеш');
 });
 
-test('CSP (модульно): политика запрещает чужие скрипты, фреймы, плагины и подмену base; разрешает только шрифты Google', () => {
+test('CSP (модульно): политика запрещает чужие скрипты, фреймы, плагины и подмену base; загружает шрифты со своего сайта', () => {
   const csp = buildCsp({ scriptHashes: ["'sha256-abc'"] });
   const directive = (name: string) => csp.split('; ').find((d) => d.startsWith(`${name} `)) || '';
   assert.equal(directive('script-src'), "script-src 'self' 'sha256-abc'");
@@ -39,10 +39,9 @@ test('CSP (модульно): политика запрещает чужие с�
   assert.equal(directive('base-uri'), "base-uri 'self'");
   assert.equal(directive('form-action'), "form-action 'self'");
   assert.equal(directive('connect-src'), "connect-src 'self'", 'запросы только на свой сервер');
-  assert.match(directive('style-src'), /https:\/\/fonts\.googleapis\.com/);
-  assert.match(directive('font-src'), /https:\/\/fonts\.gstatic\.com/);
-  const external = [...csp.matchAll(/https?:\/\/[a-z0-9.-]+/g)].map((m) => m[0]);
-  assert.deepEqual([...new Set(external)].sort(), ['https://fonts.googleapis.com', 'https://fonts.gstatic.com']);
+  assert.equal(directive('style-src'), "style-src 'self' 'unsafe-inline'");
+  assert.equal(directive('font-src'), "font-src 'self' data:");
+  assert.doesNotMatch(csp, /https?:\/\//);
 });
 
 let s: TestServer;

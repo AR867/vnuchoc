@@ -68,6 +68,10 @@ jobs:
           CREATE ROLE anon NOLOGIN;
           CREATE ROLE authenticated NOLOGIN;
           SQL
+      - name: Install the browser for PostgreSQL end-to-end tests
+        run: |
+          npm install -g playwright@1
+          playwright install --with-deps chromium
       - name: Tests on PostgreSQL
         run: npm run test:pg
 
