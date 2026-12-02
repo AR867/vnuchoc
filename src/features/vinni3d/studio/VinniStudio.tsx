@@ -21,7 +21,7 @@ export { canOpenVinniStudio };
 
 const btn = 'min-h-[40px] px-3 py-1.5 rounded-xl border text-sm font-bold cursor-pointer focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-sky-400';
 const idle = 'bg-white border-slate-300 text-slate-800 hover:bg-sky-50';
-const active = 'bg-sky-600 border-sky-700 text-white';
+const active = 'bg-sky-700 border-sky-800 text-white';
 
 export const VinniStudio: React.FC<{ onNavigate?: (v: 'home') => void }> = ({ onNavigate }) => {
   const { user } = useAuth();
@@ -56,7 +56,7 @@ export const VinniStudio: React.FC<{ onNavigate?: (v: 'home') => void }> = ({ on
 
   if (!canOpenVinniStudio(user)) {
     return (
-      <main className="max-w-xl mx-auto p-6 space-y-3" data-testid="vinni-studio-denied">
+      <div className="max-w-xl mx-auto p-6 space-y-3" data-testid="vinni-studio-denied">
         <h1 className="text-2xl font-black text-slate-900">Раздел недоступен</h1>
         <p className="text-slate-600">Vinni 3D Studio — служебный инструмент для администратора.</p>
         {onNavigate && (
@@ -64,7 +64,7 @@ export const VinniStudio: React.FC<{ onNavigate?: (v: 'home') => void }> = ({ on
             На главную
           </button>
         )}
-      </main>
+      </div>
     );
   }
 
@@ -75,7 +75,7 @@ export const VinniStudio: React.FC<{ onNavigate?: (v: 'home') => void }> = ({ on
   const chosen = lookup(emotion);
 
   return (
-    <main className="max-w-7xl mx-auto p-4 sm:p-6 space-y-5" data-testid="vinni-studio">
+    <div className="max-w-7xl mx-auto p-4 sm:p-6 space-y-5" data-testid="vinni-studio">
       <header className="space-y-1">
         <h1 className="text-2xl sm:text-3xl font-black text-slate-900">Vinni 3D Studio</h1>
         <p className="text-sm text-slate-600">Служебный экран: просмотр всех режимов, жестов, 100 эмоций и эффектов, проверка переходов, запасного варианта и качества.</p>
@@ -146,12 +146,35 @@ export const VinniStudio: React.FC<{ onNavigate?: (v: 'home') => void }> = ({ on
             <h2 className="font-black text-slate-900 mb-2">Эмоции реестра (100)</h2>
             <div className="flex flex-wrap gap-1.5 mb-2" role="tablist" aria-label="Группы эмоций">
               {groups.map((g, i) => (
-                <button key={g.id} role="tab" aria-selected={group === i} type="button" className={`${btn} ${group === i ? active : idle}`} onClick={() => setGroup(i)}>
+                <button
+                  key={g.id}
+                  id={`studio-tab-${g.id}`}
+                  role="tab"
+                  aria-selected={group === i}
+                  aria-controls="studio-emotions"
+                  tabIndex={group === i ? 0 : -1}
+                  type="button"
+                  className={`${btn} ${group === i ? active : idle}`}
+                  onClick={() => setGroup(i)}
+                  onKeyDown={(event) => {
+                    let next: number;
+                    switch (event.key) {
+                      case 'Home': next = 0; break;
+                      case 'End': next = groups.length - 1; break;
+                      case 'ArrowLeft': next = (i + groups.length - 1) % groups.length; break;
+                      case 'ArrowRight': next = (i + 1) % groups.length; break;
+                      default: return;
+                    }
+                    event.preventDefault();
+                    setGroup(next);
+                    document.getElementById(`studio-tab-${groups[next].id}`)?.focus();
+                  }}
+                >
                   {g.range} · {g.label}
                 </button>
               ))}
             </div>
-            <div className="flex flex-wrap gap-2" role="tabpanel">
+            <div className="flex flex-wrap gap-2" role="tabpanel" id="studio-emotions" aria-labelledby={`studio-tab-${groups[group].id}`}>
               {groups[group].emotions.map((e) => (
                 <button
                   key={e.code}
@@ -228,7 +251,7 @@ export const VinniStudio: React.FC<{ onNavigate?: (v: 'home') => void }> = ({ on
           </div>
         </section>
       </div>
-    </main>
+    </div>
   );
 };
 

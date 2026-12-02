@@ -64,6 +64,11 @@ export async function checkUrl(url: string, fetchImpl: FetchLike = fetch as unkn
     const ms = Date.now() - started;
     const finalUrl = res.url || url;
     if (res.status >= 200 && res.status < 300) {
+      const destination = new URL(finalUrl);
+      if ((hostOf(finalUrl) === 'gosuslugi.ru' && destination.pathname === '/vpn-block') ||
+          destination.hostname === 'block.wink.ru') {
+        return { url, verdict: 'uncertain', status: res.status, finalUrl, ms, reason: 'сайт показал страницу ограничения доступа' };
+      }
       const moved = hostOf(finalUrl) !== hostOf(url);
       return { url, verdict: moved ? 'moved' : 'ok', status: res.status, finalUrl, ms, ...(moved ? { reason: `ведёт на другой сайт: ${hostOf(finalUrl)}` } : {}) };
     }

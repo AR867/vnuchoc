@@ -4,7 +4,6 @@
  * Scripts may only come from this site's own files plus the single inline cleanup script of index.html (allowed by its hash,
  * computed from the built file — never `unsafe-inline`), so injected script text does not run. Styles allow inline
  * attributes (React `style={{}}`), which cannot run code. Nothing may frame this site, and it may not frame others.
- * External: only Google Fonts (CSS and font files) — until the fonts are self-hosted (listed as an open task).
  */
 import crypto from 'crypto';
 
@@ -28,8 +27,8 @@ export function buildCsp(opts: { scriptHashes?: string[]; extraConnect?: string[
   return [
     "default-src 'self'",
     `script-src ${scriptSrc}`,
-    "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
-    "font-src 'self' https://fonts.gstatic.com data:",
+    "style-src 'self' 'unsafe-inline'",
+    "font-src 'self' data:",
     "img-src 'self' data: blob:",
     "media-src 'self' blob: data:",
     `connect-src 'self'${opts.extraConnect?.length ? ` ${opts.extraConnect.join(' ')}` : ''}`,

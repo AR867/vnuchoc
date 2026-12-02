@@ -64,7 +64,15 @@ test('CSP в браузере: ни одна из 21 страниц не нар�
     const { ctx, page, consoleCsp } = await open(view);
     try {
       const events: string[] = await page.evaluate(() => (window as any).__csp);
-      // Fonts are allowed by the policy; if the sandbox has no internet they simply fail to load (that is not a violation).
+      if (view === 'home') {
+        const localFonts = await page.evaluate(async () => {
+          const loaded = await Promise.all(['400 18px Inter', '600 18px Caveat'].map(
+            (font) => document.fonts.load(font, 'Внучок')
+          ));
+          return loaded.every((faces) => faces.length > 0 && faces.every((face) => face.status === 'loaded'));
+        });
+        assert.ok(localFonts, 'оба шрифта с кириллицей загружены под действующей CSP');
+      }
       const real = [...events, ...consoleCsp];
       if (real.length) problems.push(`${view}: ${real.slice(0, 2).join(' | ')}`);
       // Lazy views may need a moment on a loaded machine: wait for the app to mount instead of looking once.

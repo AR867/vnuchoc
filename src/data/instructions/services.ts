@@ -1425,7 +1425,7 @@ export const SERVICES_CATALOG: ServiceItem[] = [
     categoryName: 'Документы, пенсии и социальная поддержка',
     shortDescription: 'Бесплатный контакт-центр 8 (800) 100-00-01, отправка обращения через Электронную приёмную СФР и предварительная запись на личный приём.',
     icon: '🏛️',
-    officialUrl: 'https://sfr.gov.ru/about/ip/',
+    officialUrl: 'https://sfr.gov.ru/eservices/send_appeal',
     platformSupport: ['Телефон 8-800-100-00-01', 'Браузер'],
     isRussianService: true,
     verifiedDate: '19.10.2026',

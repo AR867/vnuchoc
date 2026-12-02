@@ -1,4 +1,11 @@
 @import "tailwindcss";
+@import "@fontsource/inter/400.css";
+@import "@fontsource/inter/500.css";
+@import "@fontsource/inter/600.css";
+@import "@fontsource/inter/700.css";
+@import "@fontsource/inter/800.css";
+@import "@fontsource/inter/900.css";
+@import "@fontsource/caveat/600.css";
 
 /* Smallest text of the product (release 1.1, P0 №8): `text-xs` is 0.875rem = 15.75 px at the normal 18 px base and grows
    with the person's text-size setting. Tailwind's own 0.75rem (13.5 px) is too small for the audience. */
