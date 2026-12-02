@@ -86,6 +86,35 @@ async function waitState(page: any, state: string, timeout = 6_000) {
   await page.waitForFunction((s: string) => document.querySelector('[data-vinnie-render]')?.getAttribute('data-vinnie-state') === s, state, { timeout });
 }
 
+async function observeGreeting(page: any) {
+  // The greeting can finish while the test is still waiting for the page to load.
+  await page.addInitScript(() => {
+    const observer = new MutationObserver(() => {
+      const greeting = document.querySelector(
+        'section[aria-labelledby="home-hero-title"] [data-vinnie-render="webgl"][data-vinnie-state="greeting"]',
+      );
+      if (greeting) {
+        document.documentElement.dataset.testVinnieGreetingSeen = 'true';
+        observer.disconnect();
+      }
+    });
+    observer.observe(document, {
+      subtree: true,
+      childList: true,
+      attributes: true,
+      attributeFilter: ['data-vinnie-render', 'data-vinnie-state'],
+    });
+  });
+}
+
+async function waitForGreeting(page: any) {
+  await page.waitForFunction(
+    () => document.documentElement.dataset.testVinnieGreetingSeen === 'true',
+    null,
+    { timeout: 60_000 },
+  );
+}
+
 // ------------------------------------------------------------------------------------------------ 3D itself
 
 test('главная: настоящий 3D Винни рисуется на холсте, ошибок в консоли нет', { ...T, skip }, async () => {
@@ -122,9 +151,9 @@ test('главная: настоящий 3D Винни рисуется на х�
 test('главная: Винни приветствует при первом визите, затем возвращается в покой', { ...T, skip }, async () => {
   const { ctx, page, errors } = await newPage();
   try {
-    await page.goto(`${server.baseUrl}/`, { waitUntil: 'networkidle' });
-    await waitRender(page, 'webgl');
-    await waitState(page, 'greeting', 4_000);
+    await observeGreeting(page);
+    await page.goto(`${server.baseUrl}/`, { waitUntil: 'domcontentloaded' });
+    await waitForGreeting(page);
     await waitState(page, 'idle', 6_000);
     assert.deepEqual(errors, []);
   } finally {
@@ -590,9 +619,9 @@ test('регистрация и вход через интерфейс рабо�
   try {
     // The first-visit greeting plays out (and is spent) BEFORE signing in, so the greeting seen afterwards
     // can only be the one for the signed-in person.
-    await page.goto(`${server.baseUrl}/`, { waitUntil: 'networkidle' });
-    await waitRender(page, 'webgl');
-    await waitState(page, 'greeting', 4_000);
+    await observeGreeting(page);
+    await page.goto(`${server.baseUrl}/`, { waitUntil: 'domcontentloaded' });
+    await waitForGreeting(page);
     await waitState(page, 'idle', 8_000);
 
     await page.goto(`${server.baseUrl}/?view=auth`, { waitUntil: 'networkidle' });
@@ -602,10 +631,9 @@ test('регистрация и вход через интерфейс рабо�
     await page.locator('form button[type="submit"]').first().click();
     await page.waitForFunction(() => !location.search.includes('view=auth'), null, { timeout: 15_000 });
 
-    await page.goto(`${server.baseUrl}/`, { waitUntil: 'networkidle' });
-    await waitRender(page, 'webgl');
+    await page.goto(`${server.baseUrl}/`, { waitUntil: 'domcontentloaded' });
     await page.getByRole('heading', { level: 1 }).filter({ hasText: name }).waitFor({ timeout: 10_000 });
-    await waitState(page, 'greeting', 6_000);
+    await waitForGreeting(page);
     await page.getByText(`Вы вошли как ${name}`).waitFor({ timeout: 5_000 });
 
     // sign out (the API call the app's button makes) and come back: the person is a guest again
