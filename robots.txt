@@ -1,0 +1,5 @@
+User-agent: *
+Allow: /
+Disallow: /vnuchoc-site/api/
+
+Sitemap: https://ar867.github.io/vnuchoc-site/sitemap.xml

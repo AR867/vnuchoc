@@ -1,5 +1,0 @@
-Contact: mailto:security@vnuchok.ru
-Preferred-Languages: ru, en
-Canonical: https://vnuchok.ru/.well-known/security.txt
-Policy: https://vnuchok.ru/privacy
-Expires: 2027-12-31T23:59:59.000Z

@@ -10,11 +10,11 @@
     <meta property="og:type" content="website" />
     <meta property="og:site_name" content="Внучок" />
     <meta property="og:locale" content="ru_RU" />
-    <meta property="og:image" content="/play-store-feature-1024x500.png" />
+    <meta property="og:image" content="/vnuchoc-site/play-store-feature-1024x500.png" />
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:title" content="Внучок — цифровой сервис для старших" />
     <meta name="twitter:description" content="Полноценный цифровой сервис для людей старшего поколения и их близких: ИИ-помощник Винни, защита от мошенников, пошаговые инструкции, проверенные новости и полезные телефоны." />
-    <meta name="twitter:image" content="/play-store-feature-1024x500.png" />
+    <meta name="twitter:image" content="/vnuchoc-site/play-store-feature-1024x500.png" />
     <script type="application/ld+json">
       {
         "@context": "https://schema.org",
@@ -39,33 +39,16 @@
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="default" />
     <meta name="apple-mobile-web-app-title" content="Внучок" />
-    <link rel="manifest" href="/manifest.webmanifest" />
-    <link rel="icon" type="image/svg+xml" href="/icon.svg" />
-    <link rel="icon" type="image/png" sizes="192x192" href="/pwa-192x192.png" />
-    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <link rel="manifest" href="/vnuchoc-site/manifest.webmanifest" />
+    <link rel="icon" type="image/svg+xml" href="/vnuchoc-site/icon.svg" />
+    <link rel="icon" type="image/png" sizes="192x192" href="/vnuchoc-site/pwa-192x192.png" />
+    <link rel="apple-touch-icon" href="/vnuchoc-site/apple-touch-icon.png" />
 
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&family=Caveat:wght@600&display=swap" rel="stylesheet">
     <script>
       (function() {
-        try {
-          if ('serviceWorker' in navigator) {
-            navigator.serviceWorker.getRegistrations().then(function(regs) {
-              for (var i = 0; i < regs.length; i++) {
-                regs[i].unregister();
-              }
-            }).catch(function() {});
-          }
-          if ('caches' in window) {
-            caches.keys().then(function(keys) {
-              for (var j = 0; j < keys.length; j++) {
-                caches.delete(keys[j]);
-              }
-            }).catch(function() {});
-          }
-        } catch (e) {}
-
         try {
           var arrayKeys = [
             'vnuchok_reminders_v1',
@@ -111,9 +94,10 @@
         } catch(e) {}
       })();
     </script>
+    <script type="module" crossorigin src="/vnuchoc-site/assets/index-D7pOJvQp.js"></script>
+    <link rel="stylesheet" crossorigin href="/vnuchoc-site/assets/index-BN9UNSkV.css">
   </head>
   <body>
     <div id="root"></div>
-    <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>
