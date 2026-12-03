@@ -196,18 +196,14 @@ export const api = {
 
   async fetchNews(): Promise<NewsResponse> {
     try {
-      const res = await fetch(`${API_BASE}/api/news`, {
-        headers: getHeaders(false),
-      });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      return await res.json();
-    } catch (err) {
-      return {
-        items: [],
-        updatedAt: Date.now(),
-        sourceStatus: { 'РИА Новости': 'error', 'ТАСС': 'error', 'РБК': 'error' },
-      };
-    }
+      const res = await fetch('/api/news', { signal: AbortSignal.timeout(6000) });
+      if (res.ok && res.headers.get('content-type')?.includes('application/json')) {
+        const feed = await res.json();
+        if (Array.isArray(feed?.items) && feed.items.length > 0) return feed;
+      }
+    } catch { /* Static hosting can read the publisher feeds independently. */ }
+    const { readPublisherFeeds } = await import('./publisherFeeds');
+    return readPublisherFeeds();
   },
 
   async getMe(): Promise<User | null> {

@@ -301,6 +301,14 @@ function AppContent() {
 
   return (
     <div className="min-h-screen overflow-x-hidden bg-[#F4F8FD] dark:bg-[#060E20] text-slate-900 dark:text-slate-100 flex flex-col justify-between selection:bg-sky-200 selection:text-slate-900">
+          {settings.holidayTheme !== false && !settings.reduceMotion && (
+            <div className="vinni-snow" aria-hidden="true">
+              {Array.from({ length: 30 }, (_, i) => <span key={i} style={{
+                left: ((i * 37 + 1) % 100) + '%', animationDelay: -(i * 2.73) + 's',
+                animationDuration: (10 + i % 7) + 's', fontSize: (10 + i % 4 * 3) + 'px',
+              }}>❄</span>)}
+            </div>
+          )}
       <div>
         <Header
           currentView={currentView}
@@ -632,7 +640,7 @@ function AppContent() {
 
         <div className="text-xs text-slate-400 max-w-lg mx-auto space-y-1">
           <p>
-            Внучок — всегда рядом 💙 • Цифровая экосистема 10.0 (Декабрьское обновление 2026: Senior Care & Vinni 100 Emotions).
+            Внучок — всегда рядом 💙 • Версия 1.1 Alpha.
           </p>
           <p>
             Официальный канал в мессенджере MAX:{' '}

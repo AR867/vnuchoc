@@ -139,11 +139,15 @@ export const NewsView: React.FC<NewsViewProps> = ({ onAskVinni }) => {
         <div className="p-3.5 rounded-2xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-900/60 text-xs sm:text-sm text-amber-900 dark:text-amber-200 flex items-center gap-2.5">
           <AlertCircle className="w-4 h-4 text-amber-600 flex-shrink-0" />
           <span>
-            Временно не отвечает источник: <strong>{downSources.join(', ')}</strong>. Показаны проверенные новости из доступных официальных лент.
+            Временно не отвечает источник: <strong>{downSources.join(', ')}</strong>.
           </span>
         </div>
       )}
 
+      <nav aria-label="Ленты редакций" className="flex flex-wrap gap-3">
+        {Object.entries({'РИА Новости':'https://ria.ru/lenta/', 'ТАСС':'https://tass.ru/', 'РБК':'https://www.rbc.ru/'}).map(([name, url]) =>
+          <a key={name} href={url} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-12 items-center gap-2 rounded-xl border border-sky-300 px-4 font-bold">{name}<ExternalLink size={16}/></a>)}
+      </nav>
       {/* Search & Topic Filters Panel */}
       <div className="p-4 sm:p-5 rounded-3xl bg-white dark:bg-[#0B1936] border border-sky-200/90 dark:border-sky-800/70 shadow-sm space-y-3">
         <div className="relative">
@@ -211,7 +215,7 @@ export const NewsView: React.FC<NewsViewProps> = ({ onAskVinni }) => {
       ) : filteredNews.length === 0 ? (
         <div className="p-10 text-center bg-white dark:bg-[#0B1936] rounded-3xl border border-sky-200 dark:border-sky-800">
           <p className="font-bold text-slate-700 dark:text-slate-300">
-            В выбранной категории пока нет материалов по вашему запросу.
+            {news.length ? 'По вашему запросу ничего не найдено.' : 'Сводку пока не удалось загрузить. Можно открыть ленту редакции выше или повторить обновление.'}
           </p>
         </div>
       ) : (

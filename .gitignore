@@ -9,5 +9,5 @@ coverage/
 
 # Runtime data: user accounts, sessions, conversations, family links, backups.
 # Never commit it (personal data, password hashes, 2FA secrets).
-data/
+/data/
 *.json.tmp

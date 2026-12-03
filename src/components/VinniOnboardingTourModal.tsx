@@ -315,7 +315,8 @@ export const VinniOnboardingTourModal: React.FC<VinniOnboardingTourModalProps> =
                   className="p-4 rounded-3xl bg-white dark:bg-slate-900 shadow-lg border-2 border-sky-200 dark:border-slate-700"
                 >
                   <VinniMascot
-                    emotion={selectedEmotion.baseState as any}
+                    emotionCode={selectedEmotion.code}
+                    animationState={selectedEmotion.baseState}
                     size="lg"
                     bubbleText={selectedEmotion.vinniPhrase}
                   />
@@ -333,10 +334,7 @@ export const VinniOnboardingTourModal: React.FC<VinniOnboardingTourModalProps> =
                   >
                     #{selectedEmotion.code} • {selectedEmotion.nameRu}
                   </span>
-                  <span className="text-xs font-semibold text-slate-600 dark:text-slate-300 bg-white/80 dark:bg-slate-900 px-3 py-1 rounded-full">
-                    Глаза: {selectedEmotion.eyeVariant} • Улыбка: {selectedEmotion.mouthVariant} • Движение:{' '}
-                    {selectedEmotion.motionPattern}
-                  </span>
+
                 </div>
 
                 <h3 className="text-2xl font-extrabold text-slate-900 dark:text-white">

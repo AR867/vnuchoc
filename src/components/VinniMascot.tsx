@@ -15,6 +15,9 @@ import {
   getVinniSectionBehavior,
 } from '../utils/vinniAnimationEngine';
 
+import { VINNI_EMOTION_BY_CODE, VINNI_EMOTION_REGISTRY } from '../utils/vinniEmotions100';
+const VinniModel = React.lazy(() => import('./VinniModel'));
+
 export const VINNI_WISHES: string[] = [
   'С наступающим Новым годом! Крепкого вам здоровья, тепла и семейного уюта! 🎄💙',
   'Желаю вам крепкого здоровья, бодрости и душевного спокойствия! 💙',
@@ -32,6 +35,7 @@ export const VINNI_WISHES: string[] = [
 ];
 
 export interface VinniMascotProps {
+  emotionCode?: number;
   emotion?: LegacyVinniEmotion;
   animationState?: VinniAnimationState;
   sectionContext?: VinniSectionContextId;
@@ -66,6 +70,7 @@ const CONFETTI_ITEMS = [
 
 export const VinniMascot: React.FC<VinniMascotProps> = ({
   emotion = 'happy',
+  emotionCode,
   animationState: externalState,
   sectionContext = 'home',
   isListening = false,
@@ -159,6 +164,9 @@ export const VinniMascot: React.FC<VinniMascotProps> = ({
 
   const stateMeta = VINNI_STATE_METADATA[activeState] || VINNI_STATE_METADATA.idle;
   const pose = stateMeta.pose;
+  const [modelReady,setModelReady] = useState(false);
+  const [yaw,setYaw] = useState(0.14);
+  const expression = (emotionCode && VINNI_EMOTION_BY_CODE[emotionCode]) || VINNI_EMOTION_REGISTRY.find(item => item.baseState === activeState) || VINNI_EMOTION_BY_CODE[1];
 
   // Move horizontally on the mini-world platform and return smoothly
   const moveOnPlatform = (targetOffsetX: number, returnAfterMs = 4200) => {
@@ -1249,11 +1257,11 @@ export const VinniMascot: React.FC<VinniMascotProps> = ({
           {/* 3D Tilt, Platform Horizontal Glide & State-Animated Character Rig */}
           <div
             className={`relative flex items-center justify-center ${
-              isSpinning3D ? 'vinni-spin-3d' : ''
+              !modelReady && isSpinning3D ? 'vinni-spin-3d' : ''
             }`}
             style={{
               transformStyle: 'preserve-3d',
-              transform: prefersReducedMotion
+              transform: prefersReducedMotion || modelReady
                 ? `scale(${sizeScaleMultiplier})`
                 : `translateX(${worldOffsetX}px) rotateX(${tracking.tiltX}deg) rotateY(${
                     pose.bodyRotateY === 360 ? 0 : pose.bodyRotateY + tracking.tiltY
@@ -1263,7 +1271,8 @@ export const VinniMascot: React.FC<VinniMascotProps> = ({
               transition: 'transform 0.48s cubic-bezier(0.22, 1, 0.36, 1)',
             }}
           >
-            <svg
+            <React.Suspense fallback={null}><VinniModel studio={size === 'hero' || size === 'lg'} greeting={activeState === 'greeting' || activeState === 'wave'} expression={expression} calm={prefersReducedMotion || !autoAnimationsEnabled} blink={isBlinking} speak={effectiveSpeaking} yaw={yaw + (isSpinning3D ? Math.PI : 0)} onReady={setModelReady} /></React.Suspense>
+            <svg style={modelReady ? {visibility:'hidden'} : undefined}
               className={`${widthClass} overflow-visible`}
               viewBox="0 0 320 360"
               fill="none"
@@ -1759,6 +1768,9 @@ export const VinniMascot: React.FC<VinniMascotProps> = ({
       {/* ===================================================================== */}
       {/* КАРТОЧКА СОСТОЯНИЯ ВИННИ (Sleek Autonomous Status Card)                */}
       {/* ===================================================================== */}
+      {modelReady && size === 'hero' && isInteractiveEnabled && (
+        <button type="button" className="vinni-rotate" onClick={()=>setYaw(angle=>angle+Math.PI/4)}>Повернуть Винни</button>
+      )}
       {showStatusCard && (
         <div
           className="mt-3 w-full max-w-[380px] z-20"

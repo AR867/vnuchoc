@@ -29,6 +29,7 @@ import {
   VideoLessonItem,
 } from '../../data/videoLibraryData';
 import { VINNI_EMOTION_BY_CODE } from '../../utils/vinniEmotions100';
+import { RecordedLessons } from '../RecordedLessons';
 import { VinniMascot } from '../VinniMascot';
 import { useSettings } from '../../context/SettingsContext';
 import { api } from '../../services/api';
@@ -351,18 +352,11 @@ export const VideoLibraryView: React.FC<VideoLibraryViewProps> = ({
     <div className="space-y-6 animate-in fade-in pb-14">
       {/* Header Banner */}
       <div className="p-6 sm:p-8 rounded-3xl bg-gradient-to-br from-[#06132E] via-[#0B224E] to-[#0D3B7A] text-white border border-sky-400/30 shadow-xl space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-bold text-sky-200">
-          <span>ВНУЧОК • ДЕКАБРЬСКОЕ ОБНОВЛЕНИЕ 2026 • INSTRUCTIONS 2.0</span>
-          <span>42 официальных урока • 6 категорий</span>
-        </div>
-        <h1 className="text-3xl sm:text-4xl font-black tracking-tight leading-tight">
-          Видеоуроки и инструкции с Винни
-        </h1>
-        <p className="text-sm sm:text-base text-sky-100/95 max-w-3xl leading-relaxed">
-          Наглядная видеотека по официальным материалам Госуслуг, Социального фонда России (СФР), МФЦ «Мои Документы», мессенджера MAX, Роскачества и Банка России. Смотрите по шагам в удобном темпе, включайте субтитры и разбирайтесь вместе с Винни!
-        </p>
+        <h1 className="text-3xl sm:text-4xl font-black">Видеоуроки 2.0</h1>
+        <p className="text-lg text-sky-100">Посмотрите запись или пройдите пошаговый урок вместе с Винни.</p>
       </div>
-
+      <RecordedLessons onPlay={()=>{setIsPlaying(false);stopSpeaking();}}/>
+      <h2 className="text-2xl font-bold">Пошаговые уроки с Винни</h2>
       {/* ===================================================================== */}
       {/* 4. VIDEO LIBRARY PLAYER + 5. VINNI VIDEO GUIDE                        */}
       {/* ===================================================================== */}
@@ -589,6 +583,7 @@ export const VideoLibraryView: React.FC<VideoLibraryViewProps> = ({
                 <div className="w-20 h-20 rounded-2xl bg-[#06132E] border border-sky-400/40 flex items-center justify-center shrink-0 overflow-hidden">
                   <VinniMascot
                     size="sm"
+                    emotionCode={currentVinniEmotion.code}
                     animationState={currentVinniEmotion.baseState}
                     showMiniWorld={false}
                     showStatusCard={false}

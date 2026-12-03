@@ -260,8 +260,8 @@ export const Header: React.FC<HeaderProps> = ({
 
   return (
     <>
-      <header className="sticky top-1.5 z-40 mx-auto max-w-7xl px-3 sm:px-6 lg:px-8 py-1">
-        <div className="relative flex items-center justify-between gap-2 sm:gap-3 px-3 sm:px-5 py-2 sm:py-2.5 bg-white/85 dark:bg-[#081736]/90 backdrop-blur-xl border border-sky-200/85 dark:border-sky-800/70 rounded-2xl shadow-[0_8px_30px_rgba(2,132,199,0.12)] transition-all">
+      <header className="sticky top-1.5 z-40 mx-auto max-w-6xl px-4 sm:px-6 lg:px-8 py-1">
+        <div className="relative flex items-center justify-between gap-2 sm:gap-3 px-3 sm:px-5 py-2 sm:py-2.5 bg-white dark:bg-[#081736] border border-slate-200 dark:border-slate-700 rounded-2xl shadow-sm transition-all">
           {/* Left on Mobile: Signature Menu Button [☰] + Glowing Heart & Brand */}
           <div className="flex items-center gap-2.5 sm:gap-3 shrink-0">
             <button
@@ -296,7 +296,7 @@ export const Header: React.FC<HeaderProps> = ({
                   <span>Внучок</span>
                   <span className="hidden sm:inline text-sky-500">💙</span>
                   {settings.holidayTheme !== false && (
-                    <span title="Новогоднее обновление • Внучок 8.0" className="hidden 2xl:inline text-sm">
+                    <span title="Внучок 1.1 Alpha" className="hidden 2xl:inline text-sm">
                       🎄
                     </span>
                   )}
@@ -427,7 +427,7 @@ export const Header: React.FC<HeaderProps> = ({
               {/* Unified Notification Center Popover */}
               {notificationsOpen && (
                 <div
-                  className="absolute right-0 mt-2 w-80 sm:w-[410px] rounded-2xl bg-white dark:bg-[#0B1936] border border-sky-200 dark:border-sky-800 shadow-2xl p-4 z-50 space-y-3 animate-in fade-in"
+                  className="notification-panel absolute right-0 mt-2 w-80 sm:w-[410px] rounded-2xl bg-white dark:bg-[#0B1936] border border-sky-200 dark:border-sky-800 shadow-2xl p-4 z-50 space-y-3 animate-in fade-in"
                   role="dialog"
                   aria-label="Единый центр уведомлений"
                 >
@@ -657,7 +657,7 @@ export const Header: React.FC<HeaderProps> = ({
       {/* ===================================================================== */}
       <nav
         aria-label="Быстрая мобильная навигация"
-        className="md:hidden fixed bottom-0 left-0 right-0 z-40 px-2 pb-1.5 pt-1 pointer-events-none"
+        className="mobile-dock md:hidden fixed bottom-0 left-0 right-0 z-40 px-2 pb-1.5 pt-1 pointer-events-none"
       >
         <div className="pointer-events-auto max-w-md mx-auto bg-white/95 dark:bg-[#08152E]/95 backdrop-blur-2xl border border-sky-200/90 dark:border-sky-800/80 rounded-3xl px-1.5 py-1.5 shadow-[0_-6px_30px_rgba(2,132,199,0.2)] grid grid-cols-5 items-center gap-0.5">
           {/* 1. Главная */}
@@ -685,24 +685,14 @@ export const Header: React.FC<HeaderProps> = ({
             }`}
           >
             <MessageSquare className="w-5 h-5" />
-            <span className="mt-0.5 whitespace-nowrap">Помощник</span>
+            <span className="mt-0.5 whitespace-nowrap">Чат</span>
           </button>
 
           {/* 3. CENTRAL GLOWING VOICE COMMUNICATION BUTTON (🎙️) */}
-          <div className="flex flex-col items-center justify-center -mt-6">
-            <button
-              type="button"
-              onClick={handleVoiceMicClick}
-              aria-label="Голосовое общение с Винни"
-              title="Начать голосовой разговор с Винни"
-              className="w-14 h-14 rounded-full bg-gradient-to-b from-[#38BDF8] via-[#0284C7] to-[#1E3A8A] text-white border-4 border-white dark:border-[#08152E] shadow-[0_8px_24px_rgba(2,132,199,0.65)] flex items-center justify-center active:scale-90 transition-all cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
-            >
-              <Mic className="w-6 h-6 drop-shadow-xs" />
-            </button>
-            <span className="text-[10px] font-black text-sky-700 dark:text-sky-300 mt-0.5">
-              Голос
-            </span>
-          </div>
+          <button type="button" onClick={handleVoiceMicClick} aria-label="Голосовое общение с Винни"
+            className="flex flex-col items-center justify-center gap-0.5 min-h-12 rounded-2xl bg-sky-800 text-white">
+            <Mic className="w-5 h-5" /><span>Голос</span>
+          </button>
 
           {/* 4. Новости */}
           <button

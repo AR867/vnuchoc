@@ -811,6 +811,7 @@ async function refreshNewsFeeds(): Promise<typeof cachedNews> {
         const rawItems = channel?.item || channel?.entry || [];
         const itemsList = Array.isArray(rawItems) ? rawItems : [rawItems];
 
+        const before = aggregated.length;
         for (const item of itemsList.slice(0, 10)) {
           const rawTitle = item.title || '';
           const title = typeof rawTitle === 'string' ? rawTitle.trim() : String(rawTitle?.['#text'] || '').trim();
@@ -838,7 +839,7 @@ async function refreshNewsFeeds(): Promise<typeof cachedNews> {
           }
         }
 
-        if (aggregated.length > 0) {
+        if (aggregated.length > before) {
           success = true;
           status[feed.src] = 'ok';
           break;
@@ -870,44 +871,8 @@ async function refreshNewsFeeds(): Promise<typeof cachedNews> {
       updatedAt: Date.now(),
       sourceStatus: status,
     };
-  } else if (cachedNews.items.length === 0) {
-    // Verified fallback snapshot
-    cachedNews = {
-      items: [
-        {
-          id: 'fb-1',
-          title: 'Социальный фонд сообщил о графике выплат и пособий в текущем месяце',
-          src: 'РИА Новости',
-          date: 'Сегодня',
-          timestamp: Date.now() - 3600000,
-          cat: 'Экономика',
-          desc: 'СФР напомнил гражданам о единых датах перечисления детских выплат и пенсий на банковские карты.',
-          url: 'https://ria.ru',
-        },
-        {
-          id: 'fb-2',
-          title: 'В России расширили список услуг, доступных гражданам в электронном виде',
-          src: 'ТАСС',
-          date: 'Сегодня',
-          timestamp: Date.now() - 7200000,
-          cat: 'Общество',
-          desc: 'На портале Госуслуг появились новые пошаговые сервисы для оформления справок без личного визита в ведомства.',
-          url: 'https://tass.ru',
-        },
-        {
-          id: 'fb-3',
-          title: 'Центробанк предупредил о новых схемах телефонного мошенничества',
-          src: 'РБК',
-          date: 'Вчера',
-          timestamp: Date.now() - 86400000,
-          cat: 'Технологии',
-          desc: 'Регулятор призвал не верить звонкам от имени сотрудников правоохранительных органов и проверять информацию лично.',
-          url: 'https://www.rbc.ru',
-        },
-      ],
-      updatedAt: Date.now(),
-      sourceStatus: { 'РИА Новости': 'ok', 'ТАСС': 'ok', 'РБК': 'ok' },
-    };
+  } else {
+    cachedNews = { ...cachedNews, sourceStatus: status };
   }
 
   return cachedNews;

@@ -995,3 +995,95 @@ body {
 ::-webkit-scrollbar-thumb:hover {
   background: rgba(100, 116, 139, 0.6);
 }
+
+.companion-hero {
+  background: radial-gradient(ellipse at 82% 40%,#315da1 0%,transparent 42%), linear-gradient(115deg,#10264a,#173e71);
+  color:#fff; border-radius:1.75rem; display:grid; grid-template-columns:1.35fr 1fr;
+  align-items:center; padding:clamp(1.25rem,4vw,3.25rem); gap:1rem 2rem; overflow:hidden;
+}
+.release-line {font-weight:650;font-size:.94rem;color:#c4e3ff;letter-spacing:.025em}
+.release-line span {padding-inline:.25em}
+.companion-copy h1 {font-size:clamp(2.5rem,5vw,4.8rem);letter-spacing:-.055em;line-height:1.02;font-weight:800;margin:.9rem 0}
+.companion-copy h1 span {color:#81d7ff}
+.companion-reply {color:#e4efff;line-height:1.55;max-width:36ch;min-height:3em;font-size:1.1rem}
+.companion-chat,.companion-tools button,.vinni-rotate {display:inline-flex;align-items:center;justify-content:center;gap:.55rem;min-height:44px;border-radius:.85rem;cursor:pointer}
+.companion-chat {background:white;color:#133c71;padding:.8rem 1.15rem;font-weight:750;margin-top:1rem}
+.companion-stage {display:grid;place-items:center;min-width:0}
+.vinni-model canvas {display:block;width:100%;height:100%}
+.vinni-rotate {font-size:.875rem;color:inherit;padding:.45rem .8rem;border:1px solid currentColor}
+.companion-tools {grid-column:1/-1;display:flex;flex-wrap:wrap;gap:.45rem;border-top:1px solid #ffffff36;padding-top:1rem}
+.companion-tools button {padding:.45rem .8rem;color:#fff;background:#ffffff17;font-size:.95rem}
+.companion-tools button[aria-pressed=true] {background:white;color:#123963}
+.companion-tools svg {width:1.12rem}
+.companion-shortcuts {display:grid;grid-template-columns:repeat(4,1fr);gap:.65rem}
+.companion-shortcuts button {background:#fff;color:#183659;display:flex;align-items:center;text-align:left;gap:.75rem;padding:1rem;border:1px solid #bed3e5;border-radius:1.1rem;font-weight:700;cursor:pointer}
+.companion-shortcuts svg {color:#1e6099;flex-shrink:0}
+html[data-theme=dark] .companion-shortcuts button {background:#152c49;color:#fff}
+html[data-theme=dark] .companion-shortcuts svg {color:#95d3ff}
+.companion-hero button:focus-visible,.companion-shortcuts button:focus-visible {outline:3px solid #ffbb52;outline-offset:3px}
+@media(max-width:720px){.companion-hero{grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);gap:1rem .35rem}.companion-shortcuts{grid-template-columns:repeat(2,minmax(0,1fr))}.companion-chat{font-size:.94rem}.companion-reply{font-size:1rem}.companion-tools button{flex-grow:1}}
+@media(max-width:410px){.companion-copy h1{font-size:2rem}.companion-shortcuts button{padding:.75rem;gap:.5rem}.release-line{font-size:.8rem}}
+html[data-comfortable=on] .companion-hero {grid-template-columns:minmax(0,1fr)}
+html[data-comfortable=on] .companion-shortcuts {grid-template-columns:repeat(auto-fit,minmax(min(100%,12rem),1fr))}
+
+.companion-hero {
+  color:var(--text-main); background:var(--bg-card); border:1px solid var(--border-subtle);
+  padding:clamp(1rem,3vw,2.4rem); gap:1.25rem 2rem; box-shadow:var(--shadow-spatial);
+}
+.companion-copy {padding-inline:clamp(0rem,1.8vw,1.4rem)}
+.companion-copy h1 {margin:0 0 1rem;line-height:1.06}
+.companion-copy h1 span {color:#358aa2}
+.companion-reply {color:var(--text-muted);max-width:39ch}
+.companion-chat {background:#164f73;color:white;min-height:3rem;padding-inline:1.35rem}
+.companion-chat:hover {background:#103c58}
+.companion-stage {
+  isolation:isolate;position:relative;overflow:hidden;border-radius:48% 48% 1.4rem 1.4rem;
+  color:#fff;padding:.7rem .45rem;align-self:stretch;
+  background:radial-gradient(circle at 20% 27%,#fff 0 1px,transparent 2px),
+    radial-gradient(circle at 81% 38%,#fff 0 1.5px,transparent 2.5px),
+    radial-gradient(ellipse at 50% 65%,#5288aa 0%,#285477 51%,#183752 95%);
+}
+.companion-stage:before,.companion-stage:after {content:"";position:absolute;z-index:-1;pointer-events:none}
+.companion-stage:before {width:83%;aspect-ratio:1;border:1px solid #d5f3ff40;border-radius:50%;box-shadow:0 0 0 1.35rem #ffffff08}
+.companion-stage:after {width:48%;height:4%;bottom:21%;border-radius:50%;background:#10254670;filter:blur(.45rem)}
+.companion-stage .vinni-rotate {background:#193f5f;border-color:#86abc1}
+.companion-tools {border-color:var(--border-subtle);gap:.6rem}
+.companion-tools button {border:1px solid var(--border-subtle);background:var(--bg-page);color:var(--text-main)}
+.companion-tools button:hover,.companion-tools button[aria-pressed=true] {background:#d7eef8;color:#163c51}
+.home-actions-title {font-size:clamp(1.35rem,3vw,1.8rem);font-weight:760;letter-spacing:-.03em;margin-bottom:.75rem}
+.companion-shortcuts button {align-items:flex-start;flex-direction:column;justify-content:space-between;line-height:1.28;border-color:var(--border-subtle);min-height:6.4rem;box-shadow:0 3px 14px #102e4c08}
+.companion-shortcuts svg {box-sizing:content-box;padding:.55rem;width:1.25rem;height:1.25rem;border-radius:.75rem;background:#dfedf7;color:#235875}
+.companion-shortcuts button:nth-child(2) svg {color:#286b57;background:#e1f2e8}
+.companion-shortcuts button:nth-child(3) svg {color:#76551f;background:#f7ecd5}
+.companion-shortcuts button:nth-child(4) svg {color:#963e43;background:#fbe4e2}
+.companion-shortcuts button:hover {border-color:#7292a7}
+@media(max-width:720px) {
+  .companion-hero {grid-template-columns:1fr;gap:1rem}
+  .companion-copy {padding:.4rem}
+  .companion-stage {border-radius:1.2rem}
+  .companion-stage .vinni-model + svg {width:clamp(160px,48vw,228px)}
+  .companion-chat {width:100%}
+  .companion-tools button {flex:1 1 43%;line-height:1.25}
+}
+
+.holiday-wish {color:var(--text-muted);font-weight:650;margin-bottom:.8rem}
+.vinni-snow {position:fixed;z-index:90;user-select:none;inset:0;pointer-events:none;overflow:hidden}
+.vinni-snow span {position:absolute;top:-2rem;color:#e8f8ff;text-shadow:0 0 2px #5984af;opacity:.68;animation:vinni-snowfall linear infinite}
+@keyframes vinni-snowfall {to {transform:translate(.7rem,calc(100vh + 4rem)) rotate(110deg)}}
+@media(prefers-reduced-motion:reduce){.vinni-snow {display:none}}
+html[data-anim="off"] .vinni-snow {display:none}
+.lesson-selectors {display:grid;grid-template-columns: minmax(0,1fr) minmax(0,2fr);gap:.9rem}
+.lesson-selectors label {font-weight:650;min-width:0}
+.lesson-selectors select {display:block;width:100%;margin-top:.35rem;min-height:48px;padding:.55rem .65rem;background:var(--bg-page);color:var(--text-main);border:1px solid var(--border-subtle);border-radius:.7rem}
+@media(max-width:767px){
+  .mobile-dock {padding-bottom:max(.3rem,env(safe-area-inset-bottom))}
+  .mobile-dock button {min-width:0;min-height:52px;font-size:clamp(11px,3vw,15px)}
+  .mobile-dock button:focus-visible {outline:3px solid #edaa30;outline-offset:-3px}
+  .notification-panel {position:fixed;top:4.2rem;left:.6rem;right:.6rem;width:auto;max-height:70dvh;overflow:auto}
+  .lesson-selectors {grid-template-columns:minmax(0,1fr)}
+  .companion-tools {display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+  .companion-tools button {min-width:0;min-height:48px;padding:.55rem .4rem}
+  footer {padding-bottom:calc(6rem + env(safe-area-inset-bottom))}
+  html[data-comfortable=on] .companion-tools {grid-template-columns:1fr}
+  html[data-comfortable=on] header > div:first-child {flex-wrap:wrap}
+}
