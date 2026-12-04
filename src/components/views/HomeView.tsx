@@ -288,8 +288,16 @@ export const HomeView: React.FC<HomeViewProps> = ({
         </div>
         <div className="companion-stage">
 
-          <VinniMascot size="hero" sectionContext="home" showMiniWorld={false} showStatusCard={false}
-            autoGreetOnMount={visitGreeting.shouldPlayGreetingAnimation} initialGreetingState={visitGreeting.initialState} onClick={handleVinniClick}/>
+          {import.meta.env.BASE_URL === '/vnuchoc/' ? (
+            <iframe
+              className="h-full min-h-64 w-full border-0"
+              title="Винни — интерактивная 3D-модель"
+              src="https://vnuchoc.gloriousdart16.chatgpt.site/Vinni?embed=hero"
+            />
+          ) : (
+            <VinniMascot size="hero" sectionContext="home" showMiniWorld={false} showStatusCard={false}
+              autoGreetOnMount={visitGreeting.shouldPlayGreetingAnimation} initialGreetingState={visitGreeting.initialState} onClick={handleVinniClick}/>
+          )}
         </div>
         <div className="companion-tools">
           <button aria-pressed={!!settings.comfortableMode} onClick={toggleComfortableMode}><Eye/>Крупный шрифт и кнопки {settings.comfortableMode ? 'включён' : ''}</button>
