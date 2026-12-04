@@ -400,6 +400,22 @@ app.use((req: Request, res: Response, next: NextFunction) => {
   next();
 });
 
+const PAGES_ORIGIN = 'https://ar867.github.io';
+
+if (process.env.ENABLE_GITHUB_PAGES_API === '1') {
+  app.use('/api', (req: Request, res: Response, next: NextFunction) => {
+    res.vary('Origin');
+    if (req.get('Origin') !== PAGES_ORIGIN) return next();
+
+    res.setHeader('Access-Control-Allow-Origin', PAGES_ORIGIN);
+    if (req.method !== 'OPTIONS') return next();
+
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type');
+    return res.sendStatus(204);
+  });
+}
+
 app.use(express.json({ limit: '8mb' }));
 // Session cookies are random 256-bit tokens and are not signed; the secret is passed only when configured.
 app.use(cookieParser(SESSION_SECRET ?? undefined));
