@@ -27,7 +27,7 @@ export interface NewsResponse {
   sourceStatus: Record<string, 'ok' | 'error'>;
 }
 
-const API_BASE = '';
+const API_BASE = (import.meta.env.VITE_API_BASE_URL ?? '').trim().replace(/\/+$/, '');
 const TOKEN_STORAGE_KEY = 'vnuchok_auth_token';
 // Legacy (pre-1.1) device records with salt + password hash. They are NO LONGER sent to the
 // server for sign-in; they only tell this device that the person used the name here before,
@@ -196,7 +196,7 @@ export const api = {
 
   async fetchNews(): Promise<NewsResponse> {
     try {
-      const res = await fetch('/api/news', { signal: AbortSignal.timeout(6000) });
+      const res = await fetch(`${API_BASE}/api/news`, { signal: AbortSignal.timeout(6000) });
       if (res.ok && res.headers.get('content-type')?.includes('application/json')) {
         const feed = await res.json();
         if (Array.isArray(feed?.items) && feed.items.length > 0) return feed;
