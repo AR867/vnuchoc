@@ -63,6 +63,8 @@ const VALID_VIEWS: ViewType[] = [
 
 const READ_INSTRUCTIONS_STORAGE_KEY = 'vnuchok_read_instructions_v1';
 
+const BASE_URL = import.meta.env.BASE_URL;
+
 function resolveInitialView(): ViewType {
   if (typeof window === 'undefined') return 'home';
   const params = new URLSearchParams(window.location.search);
@@ -70,7 +72,9 @@ function resolveInitialView(): ViewType {
   if (viewParam && VALID_VIEWS.includes(viewParam)) {
     return viewParam;
   }
-  const path = window.location.pathname.replace(/\/+$/, '') || '/';
+  const pathname = window.location.pathname;
+  const relativePath = pathname.startsWith(BASE_URL) ? pathname.slice(BASE_URL.length - 1) : pathname;
+  const path = relativePath.replace(/\/+$/, '') || '/';
   if (path === '/' || path === '/index.html') return 'home';
   const cleanSegment = path.slice(1) as ViewType;
   if (VALID_VIEWS.includes(cleanSegment)) {
@@ -124,7 +128,7 @@ class AppErrorBoundary extends React.Component<{ children: React.ReactNode }, Er
                     await Promise.all(keys.map((k) => window.caches.delete(k)));
                   }
                 } catch {}
-                window.location.href = '/';
+                window.location.href = BASE_URL;
               }}
               className="w-full py-4 px-6 rounded-2xl bg-sky-600 hover:bg-sky-700 text-white font-black text-lg flex items-center justify-center gap-2 shadow-lg transition-all cursor-pointer"
             >
@@ -213,7 +217,7 @@ function AppContent() {
     setHistory((prev) => [...prev, view]);
     setCurrentView(view);
     try {
-      const nextUrl = view === 'home' ? '/' : `/?view=${view}`;
+      const nextUrl = view === 'home' ? BASE_URL : `${BASE_URL}?view=${view}`;
       window.history.pushState({ view }, '', nextUrl);
     } catch {
       // ignore history errors in restricted iframes
@@ -226,7 +230,7 @@ function AppContent() {
     setHistory((prev) => [...prev, 'auth']);
     setCurrentView('auth');
     try {
-      window.history.pushState({ view: 'auth', mode }, '', `/?view=auth&mode=${mode}`);
+      window.history.pushState({ view: 'auth', mode }, '', `${BASE_URL}?view=auth&mode=${mode}`);
     } catch {
       // ignore
     }
@@ -249,7 +253,7 @@ function AppContent() {
       setHistory(nextHistory);
       setCurrentView(prev);
       try {
-        window.history.replaceState({ view: prev }, '', prev === 'home' ? '/' : `/?view=${prev}`);
+        window.history.replaceState({ view: prev }, '', prev === 'home' ? BASE_URL : `${BASE_URL}?view=${prev}`);
       } catch {
         // ignore
       }
@@ -257,7 +261,7 @@ function AppContent() {
       setCurrentView('home');
       setHistory(['home']);
       try {
-        window.history.replaceState({ view: 'home' }, '', '/');
+        window.history.replaceState({ view: 'home' }, '', BASE_URL);
       } catch {
         // ignore
       }
